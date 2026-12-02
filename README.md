@@ -1,13 +1,13 @@
 # SalvageSniper
 
-**SalvageSniper** is a World of Warcraft Classic Era addon designed for profitable enchanting flips—combining an Auction House sniper, *Arcane Salvager* (+50% yield) Expected Value calculations, safe scroll-wheel disenchanting, and fast material reselling.
+**SalvageSniper** is a World of Warcraft Classic Era addon designed for profitable enchanting flips—combining an Auction House sniper with customizable profit margins, *Arcane Salvager* Expected Value calculations, safe scroll-wheel disenchanting, and fast material reselling.
 
 Fully bilingual (**English / French**) with automatic client detection and instant in-game switching.
 
 ## Key Features
 
-- **Auction House Sniper** — Continuously scans uncommon armor across configurable item-level brackets and flags profitable buyouts against live material prices. Adjust your target profit margin on the fly with the **mouse scroll wheel**.
-- **Arcane Salvager (+50%) EV Engine** — Computes accurate disenchant Expected Value (EV) incorporating the +50% *Arcane Salvager* bonus, complete with a built-in 15-minute Salvager buff timer.
+- **Auction House Sniper** — Continuously scans uncommon armor across configurable item-level brackets and flags profitable buyouts against live material prices. Adjust your target profit margin on the fly (5%–80%) with the **mouse scroll wheel**.
+- **Arcane Salvager EV Engine** — Computes accurate disenchant Expected Value (EV) tailored for *Arcane Salvager* disenchanting, complete with an automatic 15-minute Salvager buff timer.
 - **Essence Arbitrage** — Automatically evaluates Lesser ↔ Greater essence conversions (3:1) so you always value and sell essences in their most profitable form.
 - **Safe Scroll-Wheel Disenchanting** — Dedicated **Disenchant** tab that queues eligible uncommon items from your bags and lets you disenchant safely using mouse-wheel binding, excluding non-disenchantable slots and protected items.
 - **Quick Selling with Anti-Bait Protection** — Dedicated **Selling** tab to post enchanting materials in one flow with automatic undercut pricing and conservative floor-price checks to guard against suspicious bait listings.
