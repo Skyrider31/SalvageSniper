@@ -1,0 +1,1540 @@
+local addonName, NS = ...
+
+local Tr = NS.Tr
+local TrF = NS.TrF
+local Data = NS.Data
+local Core = NS.Core
+local Scanner = NS.Scanner
+local Disenchant = NS.Disenchant
+local Selling = NS.Selling
+local UI = NS.UI
+
+local COLORS = UI.COLORS
+local FLAT_BACKDROP = UI.FLAT_BACKDROP
+local BACKDROP_TEMPLATE = UI.BACKDROP_TEMPLATE
+local SECURE_BACKDROP_TEMPLATE = UI.SECURE_BACKDROP_TEMPLATE
+
+local WINDOW_WIDTH = UI.WINDOW_WIDTH
+local WINDOW_HEIGHT = UI.WINDOW_HEIGHT
+local TITLE_BAR_HEIGHT = UI.TITLE_BAR_HEIGHT
+local TAB_BAR_HEIGHT = UI.TAB_BAR_HEIGHT
+local CONFIG_BODY_HEIGHT = UI.CONFIG_BODY_HEIGHT
+local ESSENCE_BODY_HEIGHT = UI.ESSENCE_BODY_HEIGHT
+local FEED_ROW_HEIGHT = UI.FEED_ROW_HEIGHT
+local DE_ROW_HEIGHT = UI.DE_ROW_HEIGHT
+local SELL_ROW_HEIGHT = UI.SELL_ROW_HEIGHT
+
+local FONT_TITLE = UI.FONT_TITLE
+local FONT_TEXT = UI.FONT_TEXT
+local FONT_SUB = UI.FONT_SUB
+
+local ApplyDarkBackdrop = UI.ApplyDarkBackdrop
+local CreateFlatButton = UI.CreateFlatButton
+local CreateMinimalCheckbox = UI.CreateMinimalCheckbox
+
+-- ============================================================================
+-- TAB 3: Selling & Undercut Helper (Ventes)
+-- ============================================================================
+function UI:BuildSellingTab(parent)
+    -- 1. Top Financial Summary Card (Bags + Active AH + Pending Mail + Total Net Worth)
+    local sumCard = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
+    sumCard:SetHeight(84)
+    sumCard:SetPoint("TOPLEFT", 10, -6)
+    sumCard:SetPoint("TOPRIGHT", -10, -6)
+    ApplyDarkBackdrop(sumCard, COLORS.surface, COLORS.border)
+    sumCard:EnableMouse(true)
+    self.sellSummaryCard = sumCard
+
+    local bagLineText = sumCard:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    bagLineText:SetPoint("TOPLEFT", 10, -6)
+    bagLineText:SetJustifyH("LEFT")
+    bagLineText:SetText("En sacs : 0 compos  ->  |cffA3E6350c|r nets")
+    bagLineText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+    self.sellBagLineText = bagLineText
+
+    local ownedLineText = sumCard:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    ownedLineText:SetPoint("TOPLEFT", 10, -24)
+    ownedLineText:SetJustifyH("LEFT")
+    ownedLineText:SetText("En vente HV : 0 ench.  ->  |cffA3E6350c|r nets")
+    ownedLineText:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
+    self.sellOwnedLineText = ownedLineText
+
+    local soldLineText = sumCard:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    soldLineText:SetPoint("TOPLEFT", 10, -42)
+    soldLineText:SetJustifyH("LEFT")
+    soldLineText:SetText("Vendu (boîte aux lettres) : 0  ->  |cff60A5FA0c|r nets")
+    soldLineText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+    self.sellSoldLineText = soldLineText
+
+    local totalLineText = sumCard:CreateFontString(nil, "OVERLAY", FONT_TITLE)
+    totalLineText:SetPoint("BOTTOMLEFT", 10, 7)
+    totalLineText:SetJustifyH("LEFT")
+    totalLineText:SetText("Or total estimé : |cffD9F99D0c|r")
+    totalLineText:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
+    self.sellNetGainText = totalLineText
+
+    sumCard:SetScript("OnEnter", function(self)
+        if not Selling then return end
+        local pocketGold = (GetMoney and GetMoney()) or 0
+        local _, _, checkedNet = Selling:GetFinancialSummary()
+        local owned = Selling:GetOwnedSummary()
+        local ownedNet = owned and owned.totalNet or 0
+        local soldNet = owned and owned.soldNet or 0
+        local grandTotal = pocketGold + checkedNet + ownedNet + soldNet
+
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText(Tr("Bilan estimé de votre or total", "Estimated Total Gold Summary"), 0.64, 0.90, 0.21)
+        GameTooltip:AddDoubleLine(Tr("Or actuel sur vous :", "Current gold on hand:"), Data:FormatMoney(pocketGold), 0.85, 0.87, 0.90, 1, 1, 1)
+        GameTooltip:AddDoubleLine(Tr("Compos en sacs (-5% HV) :", "Materials in bags (-5% AH):"), Data:FormatMoney(checkedNet), 0.75, 0.78, 0.82, 1, 1, 1)
+        GameTooltip:AddDoubleLine(Tr("Enchères actives HV (-5% HV) :", "Active AH listings (-5% AH):"), Data:FormatMoney(ownedNet), 0.75, 0.78, 0.82, 1, 1, 1)
+        GameTooltip:AddDoubleLine(Tr("Vendu en route boîte (-5% HV) :", "Sold pending mail (-5% AH):"), Data:FormatMoney(soldNet), 0.38, 0.65, 0.98, 1, 1, 1)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddDoubleLine(Tr("Or total estimé :", "Est. total gold:"), "|cffA3E635" .. Data:FormatMoney(grandTotal) .. "|r", 0.64, 0.90, 0.21, 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    sumCard:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+
+    local priceAgeText = sumCard:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    priceAgeText:SetPoint("TOPRIGHT", -10, -7)
+    priceAgeText:SetJustifyH("RIGHT")
+    priceAgeText:SetText(Tr("Prix : Jamais", "Prices: Never"))
+    priceAgeText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+    self.sellPriceAgeText = priceAgeText
+
+    local pocketRightText = sumCard:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    pocketRightText:SetPoint("TOPRIGHT", -10, -24)
+    pocketRightText:SetJustifyH("RIGHT")
+    pocketRightText:SetText(Tr("Sur vous : 0c", "On hand: 0c"))
+    pocketRightText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+    self.sellPocketText = pocketRightText
+
+    local refreshPricesBtn = self:BindText(CreateFlatButton(sumCard, 126, 24, "Actualiser prix"), "Actualiser prix", "Refresh prices")
+    refreshPricesBtn:SetPoint("BOTTOMRIGHT", -8, 6)
+    refreshPricesBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+    refreshPricesBtn.onEnterTooltip = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
+        GameTooltip:SetText(Tr("Actualiser les prix HV & ventes actives", "Refresh AH prices & active listings"), 0.64, 0.90, 0.21)
+        GameTooltip:AddLine(TrF("Lance un scan rapide des %d composants et met à jour la liste de vos enchères en cours et vendues.", "Scans all %d materials and refreshes your active & sold auctions.", #Data.MATERIALS), 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end
+    refreshPricesBtn:SetScript("OnClick", function()
+        if Selling then Selling:QueryOwnedAuctions() end
+        Scanner:StartMaterialScan()
+    end)
+    self.sellRefreshPricesBtn = refreshPricesBtn
+
+    -- 2. Optional Essence Arbitrage Synergy Banner (dynamically shown/hidden)
+    local arbBanner = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
+    arbBanner:SetHeight(24)
+    arbBanner:SetPoint("TOPLEFT", sumCard, "BOTTOMLEFT", 0, -5)
+    arbBanner:SetPoint("TOPRIGHT", sumCard, "BOTTOMRIGHT", 0, -5)
+    ApplyDarkBackdrop(arbBanner, COLORS.amberFill, COLORS.amber)
+    arbBanner:EnableMouse(true)
+
+    local arbText = arbBanner:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    arbText:SetPoint("LEFT", 8, 0)
+    arbText:SetPoint("RIGHT", -8, 0)
+    arbText:SetJustifyH("LEFT")
+    if arbText.SetWordWrap then
+        arbText:SetWordWrap(false)
+    end
+    arbText:SetTextColor(COLORS.amber[1], COLORS.amber[2], COLORS.amber[3], 1)
+    arbBanner.text = arbText
+
+    arbBanner:SetScript("OnEnter", function(self)
+        if not Selling or #Selling.arbitrageTips == 0 then
+            return
+        end
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Opportunités de conversion d'essences en sacs", 0.96, 0.62, 0.04)
+        for _, tip in ipairs(Selling.arbitrageTips) do
+            GameTooltip:AddLine("• " .. tip.text, 0.95, 0.96, 0.97, true)
+        end
+        GameTooltip:Show()
+    end)
+    arbBanner:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+    arbBanner:Hide()
+    self.sellArbitrageBanner = arbBanner
+
+    -- 3. Quick Settings Bar (Undercut + Duration/Stacks + Post Wheel)
+    local settingsBar = CreateFrame("Frame", nil, parent)
+    settingsBar:SetHeight(84)
+    settingsBar:SetPoint("TOPLEFT", sumCard, "BOTTOMLEFT", 0, -5)
+    settingsBar:SetPoint("TOPRIGHT", sumCard, "BOTTOMRIGHT", 0, -5)
+    self.sellSettingsBar = settingsBar
+
+    -- Row 1: Undercut selector (Aligner | -1 pc | -1 pa | custom box + unit)
+    local ucStrip = CreateFrame("Frame", nil, settingsBar, BACKDROP_TEMPLATE)
+    ucStrip:SetHeight(26)
+    ucStrip:SetPoint("TOPLEFT", 0, 0)
+    ucStrip:SetPoint("TOPRIGHT", 0, 0)
+    ApplyDarkBackdrop(ucStrip, COLORS.surfaceAlt, COLORS.border)
+
+    local ucLabel = self:BindText(ucStrip:CreateFontString(nil, "OVERLAY", FONT_SUB), "Undercut :", "Undercut:")
+    ucLabel:SetPoint("LEFT", 8, 0)
+    ucLabel:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+
+    local ucPresets = {
+        { id = "ALIGN",    fr = "0 (Aligner)", en = "0 (Match)", width = 88, mode = "ALIGN",  val = 0 },
+        { id = "COPPER_1", fr = "-1 pc",       en = "-1c",       width = 54, mode = "COPPER", val = 1 },
+        { id = "SILVER_1", fr = "-1 pa",       en = "-1s",       width = 54, mode = "SILVER", val = 1 },
+    }
+    self.sellUndercutButtons = {}
+    local prevUC = ucLabel
+    for _, p in ipairs(ucPresets) do
+        local b = self:BindText(CreateFlatButton(ucStrip, p.width, 20, p.fr), p.fr, p.en)
+        b:SetPoint("LEFT", prevUC, "RIGHT", 5, 0)
+        b:SetScript("OnClick", function()
+            Core.db.undercutMode = p.mode
+            Core.db.undercutValue = p.val
+            UI:UpdateSellControls()
+            if Selling then Selling:ScanBags() end
+        end)
+        self.sellUndercutButtons[p.id] = b
+        prevUC = b
+    end
+
+    -- Custom undercut unit toggle (pc / pa) + numeric input box on the right
+    local ucUnitBtn = CreateFlatButton(ucStrip, 32, 20, "pc")
+    ucUnitBtn:SetPoint("RIGHT", -6, 0)
+    ucUnitBtn.onEnterTooltip = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(Tr("Unité d'undercut personnalisé", "Custom Undercut Unit"), 0.64, 0.90, 0.21)
+        GameTooltip:AddLine(Tr("Cliquez pour basculer entre cuivre (pc) et argent (pa).", "Click to toggle between copper (c) and silver (s)."), 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end
+    ucUnitBtn:SetScript("OnClick", function()
+        if Core.db.undercutMode == "SILVER" then
+            Core.db.undercutMode = "COPPER"
+        else
+            Core.db.undercutMode = "SILVER"
+        end
+        if (Core.db.undercutValue or 0) <= 0 then
+            Core.db.undercutValue = 1
+        end
+        UI:UpdateSellControls()
+        if Selling then Selling:ScanBags() end
+    end)
+    self.sellUCUnitBtn = ucUnitBtn
+
+    local ucBox = CreateFrame("EditBox", nil, ucStrip, BACKDROP_TEMPLATE)
+    ucBox:SetSize(44, 20)
+    ucBox:SetPoint("RIGHT", ucUnitBtn, "LEFT", -3, 0)
+    ucBox:SetAutoFocus(false)
+    ucBox:SetNumeric(true)
+    ucBox:SetMaxLetters(4)
+    ucBox:SetJustifyH("CENTER")
+    ucBox:SetFontObject(FONT_TEXT)
+    ApplyDarkBackdrop(ucBox, COLORS.bg, COLORS.border)
+    self.sellUCBox = ucBox
+
+    local ucCustomLbl = self:BindText(ucStrip:CreateFontString(nil, "OVERLAY", FONT_SUB), "Perso. : -", "Custom: -")
+    ucCustomLbl:SetPoint("RIGHT", ucBox, "LEFT", -5, 0)
+    ucCustomLbl:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+
+    local function CommitCustomUndercut(self)
+        local v = tonumber(self:GetText()) or 0
+        if v <= 0 then
+            Core.db.undercutMode = "ALIGN"
+            Core.db.undercutValue = 0
+        else
+            if Core.db.undercutMode == "ALIGN" then
+                Core.db.undercutMode = "COPPER"
+            end
+            Core.db.undercutValue = v
+        end
+        self:SetBackdropBorderColor(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+        UI:UpdateSellControls()
+        if Selling then Selling:ScanBags() end
+    end
+
+    ucBox:SetScript("OnEditFocusGained", function(self)
+        self:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+        self:HighlightText()
+    end)
+    ucBox:SetScript("OnEditFocusLost", CommitCustomUndercut)
+    ucBox:SetScript("OnEnterPressed", function(self)
+        CommitCustomUndercut(self)
+        self:ClearFocus()
+    end)
+    ucBox:SetScript("OnEscapePressed", function(self)
+        self:SetText(tostring(Core.db and Core.db.undercutValue or 1))
+        self:ClearFocus()
+    end)
+
+    -- Row 2: Duration (12h / 24h / 48h) + Stack Size (Max / x5 / x1)
+    local dsStrip = CreateFrame("Frame", nil, settingsBar, BACKDROP_TEMPLATE)
+    dsStrip:SetHeight(26)
+    dsStrip:SetPoint("TOPLEFT", 0, -29)
+    dsStrip:SetPoint("TOPRIGHT", 0, -29)
+    ApplyDarkBackdrop(dsStrip, COLORS.surfaceAlt, COLORS.border)
+
+    local durLbl = self:BindText(dsStrip:CreateFontString(nil, "OVERLAY", FONT_SUB), "Durée :", "Duration:")
+    durLbl:SetPoint("LEFT", 8, 0)
+    durLbl:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+
+    local durDefs = {
+        { id = 1, label = "12h" },
+        { id = 2, label = "24h" },
+        { id = 3, label = "48h" },
+    }
+    self.sellDurationButtons = {}
+    local prevDur = durLbl
+    for _, d in ipairs(durDefs) do
+        local b = CreateFlatButton(dsStrip, 44, 20, d.label)
+        b:SetPoint("LEFT", prevDur, "RIGHT", 4, 0)
+        b:SetScript("OnClick", function()
+            Core.db.settings.sellDuration = d.id
+            UI:UpdateSellControls()
+        end)
+        self.sellDurationButtons[d.id] = b
+        prevDur = b
+    end
+
+    local stackDefs = {
+        { id = "1",   label = "x1",          width = 38 },
+        { id = "5",   label = "x5",          width = 38 },
+        { id = "MAX", label = "Max (20/10)", width = 90 },
+    }
+    self.sellStackButtons = {}
+    local prevStk = nil
+    for _, s in ipairs(stackDefs) do
+        local b = CreateFlatButton(dsStrip, s.width, 20, s.label)
+        if not prevStk then
+            b:SetPoint("RIGHT", -6, 0)
+        else
+            b:SetPoint("RIGHT", prevStk, "LEFT", -4, 0)
+        end
+        b:SetScript("OnClick", function()
+            Core.db.settings.sellStackMode = s.id
+            UI:UpdateSellControls()
+            if Selling then Selling:ScanBags() end
+        end)
+        self.sellStackButtons[s.id] = b
+        prevStk = b
+    end
+
+    local stkLbl = self:BindText(dsStrip:CreateFontString(nil, "OVERLAY", FONT_SUB), "Piles :", "Stacks:")
+    stkLbl:SetPoint("RIGHT", prevStk, "LEFT", -6, 0)
+    stkLbl:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+
+    -- Row 3: Poster / Annuler à la molette + 4-way modifier selector
+    local sellWheelStrip = CreateFrame("Frame", nil, settingsBar, BACKDROP_TEMPLATE)
+    sellWheelStrip:SetHeight(26)
+    sellWheelStrip:SetPoint("TOPLEFT", 0, -58)
+    sellWheelStrip:SetPoint("TOPRIGHT", 0, -58)
+    ApplyDarkBackdrop(sellWheelStrip, COLORS.surfaceAlt, COLORS.border)
+
+    local sellWheelCheck = CreateMinimalCheckbox(sellWheelStrip, 15)
+    sellWheelCheck:SetPoint("LEFT", 8, 0)
+    self.sellWheelCheck = sellWheelCheck
+
+    local sellWheelLblBtn = CreateFrame("Button", nil, sellWheelStrip)
+    sellWheelLblBtn:SetSize(184, 22)
+    sellWheelLblBtn:SetPoint("LEFT", sellWheelCheck, "RIGHT", 6, 0)
+    local sellWheelLbl = self:BindText(sellWheelLblBtn:CreateFontString(nil, "OVERLAY", FONT_TEXT), "Poster / Annuler molette", "Wheel Post / Cancel")
+    sellWheelLbl:SetPoint("LEFT", 0, 0)
+    sellWheelLbl:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
+
+    local function ToggleSellWheel()
+        Core.db.settings.sellWheelEnabled = not Core.db.settings.sellWheelEnabled
+        if Selling then
+            if not Core.db.settings.sellWheelEnabled then
+                Selling:ClearWheelBindings()
+            else
+                Selling:UpdateWheelBindings()
+            end
+        end
+        UI:UpdateSellControls()
+        UI:UpdateSellFooter()
+        UI:RefreshSellingList()
+    end
+    sellWheelCheck:SetScript("OnClick", ToggleSellWheel)
+    sellWheelLblBtn:SetScript("OnClick", ToggleSellWheel)
+
+    local modDefs = {
+        { id = "SHIFT",  fr = "Shift",  en = "Shift", width = 50, tipFr = "Shift + Molette", tipEn = "Shift + Scroll" },
+        { id = "CTRL",   fr = "Ctrl",   en = "Ctrl",  width = 46, tipFr = "Ctrl + Molette (recommandé)", tipEn = "Ctrl + Scroll (recommended)" },
+        { id = "NONE",   fr = "Survol", en = "Hover", width = 58, tipFr = "Aucune touche : au survol de cette fenêtre", tipEn = "No key needed: while hovering this window" },
+        { id = "DIRECT", fr = "Libre",  en = "Free",  width = 50, tipFr = "Aucune touche : partout à l'écran à l'HV", tipEn = "No key needed: anywhere on screen at AH" },
+    }
+    self.sellWheelModButtons = {}
+    local prevM = nil
+    for _, def in ipairs(modDefs) do
+        local mBtn = self:BindText(CreateFlatButton(sellWheelStrip, def.width, 20, def.fr), def.fr, def.en)
+        if not prevM then
+            mBtn:SetPoint("RIGHT", -6, 0)
+        else
+            mBtn:SetPoint("RIGHT", prevM, "LEFT", -4, 0)
+        end
+        mBtn.onEnterTooltip = function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(Tr("Modificateur Vente : ", "Selling modifier: ") .. Tr(def.fr, def.en), 0.64, 0.90, 0.21)
+            GameTooltip:AddLine(Tr(def.tipFr, def.tipEn), 0.8, 0.8, 0.8, true)
+            GameTooltip:Show()
+        end
+        mBtn:SetScript("OnClick", function()
+            Core.db.settings.sellWheelModifier = def.id
+            if Selling then Selling:UpdateWheelBindings() end
+            UI:UpdateSellControls()
+            UI:UpdateSellFooter()
+            UI:RefreshSellingList()
+        end)
+        self.sellWheelModButtons[def.id] = mBtn
+        prevM = mBtn
+    end
+
+    local mHint = self:BindText(sellWheelStrip:CreateFontString(nil, "OVERLAY", FONT_SUB), "Modif. :", "Mod:")
+    mHint:SetPoint("RIGHT", prevM, "LEFT", -6, 0)
+    mHint:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+
+    -- 4. Bottom Sell Wheel Footer
+    local sellFooter = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
+    sellFooter:SetHeight(22)
+    sellFooter:SetPoint("BOTTOMLEFT", 10, 8)
+    sellFooter:SetPoint("BOTTOMRIGHT", -10, 8)
+    ApplyDarkBackdrop(sellFooter, COLORS.surface, COLORS.border)
+
+    local sDot = sellFooter:CreateTexture(nil, "OVERLAY")
+    sDot:SetSize(6, 6)
+    sDot:SetPoint("LEFT", 8, 0)
+    sDot:SetColorTexture(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+    sellFooter.dot = sDot
+
+    local sText = sellFooter:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    sText:SetPoint("LEFT", sDot, "RIGHT", 6, 0)
+    sText:SetPoint("RIGHT", -8, 0)
+    sText:SetJustifyH("LEFT")
+    sellFooter.text = sText
+    sellFooter:Hide()
+    self.sellWheelFooter = sellFooter
+
+    -- 4B. Collapsible Essence Arbitrage Panel (Conversion Essences) inside Ventes tab
+    self:BuildEssenceHintBox(parent, settingsBar)
+
+    -- 5. Scrollable Bag Components List Panel
+    local panel = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
+    panel:SetPoint("TOPLEFT", self.essenceContainer, "BOTTOMLEFT", 0, -6)
+    panel:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -10, 10)
+    ApplyDarkBackdrop(panel, COLORS.surface, COLORS.border)
+    self.sellListPanel = panel
+
+    local header = CreateFrame("Frame", nil, panel)
+    header:SetHeight(26)
+    header:SetPoint("TOPLEFT", 0, 0)
+    header:SetPoint("TOPRIGHT", 0, 0)
+
+    -- Segmented sub-view selector: En sacs (N) | En vente HV (N)
+    local bagsTabBtn = CreateFlatButton(header, 96, 20, "En sacs (0)")
+    bagsTabBtn:SetPoint("LEFT", 6, 0)
+    bagsTabBtn:SetScript("OnClick", function()
+        UI.sellSubTab = "BAGS"
+        UI.sellScrollOffset = 0
+        UI:UpdateSellFooter()
+        UI:RefreshSellingList()
+    end)
+    self.sellBagsSubBtn = bagsTabBtn
+
+    local ownedTabBtn = CreateFlatButton(header, 132, 20, "En vente HV (0)")
+    ownedTabBtn:SetPoint("LEFT", bagsTabBtn, "RIGHT", 4, 0)
+    ownedTabBtn:SetScript("OnClick", function()
+        UI.sellSubTab = "OWNED"
+        UI.sellScrollOffset = 0
+        if Selling then Selling:QueryOwnedAuctions() end
+        UI:UpdateSellFooter()
+        UI:RefreshSellingList()
+    end)
+    self.sellOwnedSubBtn = ownedTabBtn
+
+    local refBagBtn = self:BindText(CreateFlatButton(header, 72, 18, "Actualiser"), "Actualiser", "Refresh")
+    refBagBtn:SetPoint("RIGHT", -6, 0)
+    refBagBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.muted)
+    refBagBtn:SetScript("OnClick", function()
+        if Selling then
+            Selling:ScanBags()
+            Selling:QueryOwnedAuctions()
+        end
+        if UI.sellSubTab == "OWNED" and Core:IsAHOpen() and Scanner and Scanner.mode == "IDLE" then
+            Scanner:StartMaterialScan()
+        end
+    end)
+
+    -- OWNED sub-tab header controls: Annuler undercut (N) + quick filter pills (Tous | UC | Vendus)
+    local cancelUCBtn = CreateFlatButton(header, 146, 20, Tr("Annuler undercut (0)", "Cancel undercut (0)"))
+    cancelUCBtn:SetPoint("RIGHT", refBagBtn, "LEFT", -4, 0)
+    cancelUCBtn:SetStyle(COLORS.bg, COLORS.dangerFill, COLORS.border, COLORS.danger, COLORS.dim)
+    cancelUCBtn.onEnterTooltip = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(Tr("Annuler le prochain undercut (1 clic)", "Cancel Next Undercut (1 click)"), 0.94, 0.27, 0.27)
+        GameTooltip:AddLine(Tr("Annule 1 enchère dépassée (la plus rentable en premier). Récupérez ensuite les objets à la boîte aux lettres pour les remettre en vente.", "Cancels 1 undercut auction (highest value first). Retrieve the items from your mailbox to repost them."), 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine(Tr("Astuce : activez la molette ci-dessus pour enchaîner les annulations au scroll.", "Tip: enable wheel mode above to rapidly cancel undercuts by scrolling."), 0.64, 0.90, 0.21, true)
+        GameTooltip:Show()
+    end
+    cancelUCBtn:SetScript("OnClick", function()
+        if Selling then Selling:CancelNextUndercut(false) end
+    end)
+    cancelUCBtn:Hide()
+    self.sellCancelUCBtn = cancelUCBtn
+
+    local ownedFilterDefs = {
+        { id = "SOLD",     fr = "Vendus", en = "Sold", width = 54 },
+        { id = "UNDERCUT", fr = "UC",     en = "UC",   width = 34 },
+        { id = "ALL",      fr = "Tous",   en = "All",  width = 42 },
+    }
+    self.sellOwnedFilterButtons = {}
+    local prevF = cancelUCBtn
+    for idx, fDef in ipairs(ownedFilterDefs) do
+        local fBtn = self:BindText(CreateFlatButton(header, fDef.width, 18, fDef.fr), fDef.fr, fDef.en)
+        fBtn:SetPoint("RIGHT", prevF, "LEFT", (idx == 1) and -6 or -3, 0)
+        fBtn:SetScript("OnClick", function()
+            if Selling then
+                Selling.ownedFilter = fDef.id
+                UI.sellScrollOffset = 0
+                UI:RefreshSellingList()
+            end
+        end)
+        fBtn:Hide()
+        self.sellOwnedFilterButtons[fDef.id] = fBtn
+        prevF = fBtn
+    end
+
+    local uncheckBtn = self:BindText(CreateFlatButton(header, 50, 18, "Aucun"), "Aucun", "None")
+    uncheckBtn:SetPoint("RIGHT", refBagBtn, "LEFT", -4, 0)
+    uncheckBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
+    uncheckBtn:SetScript("OnClick", function()
+        if Selling then Selling:SetAllChecked(false) end
+    end)
+    self.sellUncheckBtn = uncheckBtn
+
+    local checkBtn = self:BindText(CreateFlatButton(header, 44, 18, "Tout"), "Tout", "All")
+    checkBtn:SetPoint("RIGHT", uncheckBtn, "LEFT", -4, 0)
+    checkBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.muted)
+    checkBtn:SetScript("OnClick", function()
+        if Selling then Selling:SetAllChecked(true) end
+    end)
+    self.sellCheckBtn = checkBtn
+
+    -- Discrete toggle: Infobulles prix HV (SalvageSniperDB.enableTooltip)
+    local ttLblBtn = CreateFrame("Button", nil, header)
+    ttLblBtn:SetSize(104, 18)
+    ttLblBtn:SetPoint("RIGHT", checkBtn, "LEFT", -6, 0)
+    local ttLbl = self:BindText(ttLblBtn:CreateFontString(nil, "OVERLAY", FONT_SUB), "Infobulles HV", "AH Tooltips")
+    ttLbl:SetPoint("RIGHT", 0, 0)
+    ttLbl:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+    self.sellTTLblBtn = ttLblBtn
+
+    local ttCheck = CreateMinimalCheckbox(header, 14)
+    ttCheck:SetPoint("RIGHT", ttLblBtn, "LEFT", -4, 0)
+    self.sellTooltipCheck = ttCheck
+
+    local function ToggleTooltipSetting()
+        Core.db.enableTooltip = not (Core.db.enableTooltip ~= false)
+        UI:UpdateSellControls()
+    end
+    ttCheck:SetScript("OnClick", ToggleTooltipSetting)
+    ttLblBtn:SetScript("OnClick", ToggleTooltipSetting)
+    ttLblBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(Tr("Infobulles prix HV (/ss tooltip)", "AH Price Tooltips (/ss tooltip)"), 0.64, 0.90, 0.21)
+        GameTooltip:AddLine(Tr("Affiche automatiquement le prix HV, l'undercut, le gain net et l'arbitrage d'essences dans l'infobulle native des composants.", "Automatically shows AH price, undercut, net revenue and essence arbitrage in native material tooltips."), 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end)
+    ttLblBtn:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+
+    local div = panel:CreateTexture(nil, "ARTWORK")
+    div:SetHeight(1)
+    div:SetPoint("TOPLEFT", 1, -26)
+    div:SetPoint("TOPRIGHT", -1, -26)
+    div:SetColorTexture(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+
+    -- Column headers for "En sacs" (602px usable row width)
+    local colBar = CreateFrame("Frame", nil, panel)
+    colBar:SetHeight(18)
+    colBar:SetPoint("TOPLEFT", 4, -27)
+    colBar:SetPoint("TOPRIGHT", -14, -27)
+    self.sellBagsColBar = colBar
+
+    local function AddCol(parentBar, fr, en, x, width, align)
+        local fs = UI:BindText(parentBar:CreateFontString(nil, "OVERLAY", FONT_SUB), fr, en)
+        fs:SetPoint("LEFT", x, 0)
+        fs:SetWidth(width)
+        fs:SetJustifyH(align or "LEFT")
+        fs:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+    end
+
+    AddCol(colBar, "Sel.", "Sel.", 2, 28, "CENTER")
+    AddCol(colBar, "Composant (Qté)", "Material (Qty)", 32, 214, "LEFT")
+    AddCol(colBar, "HV -> Ton prix", "AH -> Your price", 250, 132, "RIGHT")
+    AddCol(colBar, "Piles", "Stacks", 386, 68, "CENTER")
+    AddCol(colBar, "Net (-5%)", "Net (-5%)", 458, 74, "RIGHT")
+    AddCol(colBar, "Action", "Action", 536, 62, "CENTER")
+
+    -- Column headers for "En vente HV" (602px usable row width)
+    local ownedColBar = CreateFrame("Frame", nil, panel)
+    ownedColBar:SetHeight(18)
+    ownedColBar:SetPoint("TOPLEFT", 4, -27)
+    ownedColBar:SetPoint("TOPRIGHT", -14, -27)
+    ownedColBar:Hide()
+    self.sellOwnedColBar = ownedColBar
+
+    AddCol(ownedColBar, "Objet (Qté)", "Item (Qty)", 4, 218, "LEFT")
+    AddCol(ownedColBar, "Ton prix / Min HV", "Your price / AH Min", 226, 146, "RIGHT")
+    AddCol(ownedColBar, "Temps", "Time", 376, 74, "CENTER")
+    AddCol(ownedColBar, "Net (-5%)", "Net (-5%)", 454, 78, "RIGHT")
+    AddCol(ownedColBar, "Action", "Action", 536, 62, "CENTER")
+
+    local listArea = CreateFrame("Frame", nil, panel)
+    listArea:SetPoint("TOPLEFT", 4, -46)
+    listArea:SetPoint("BOTTOMRIGHT", -14, 4)
+    listArea:EnableMouseWheel(true)
+    listArea:SetScript("OnMouseWheel", function(_, delta)
+        if Selling and Selling:IsWheelModeEligible() and Selling:IsWheelModifierPressed() then
+            if UI.sellSubTab == "OWNED" then
+                Selling:CancelNextUndercut(true)
+            else
+                Selling:PostFirstCheckedItem(true)
+            end
+            return
+        end
+        UI:ScrollSellingList(-delta)
+    end)
+    self.sellListArea = listArea
+
+    local scrollTrack = CreateFrame("Frame", nil, panel, BACKDROP_TEMPLATE)
+    scrollTrack:SetWidth(6)
+    scrollTrack:SetPoint("TOPRIGHT", -4, -46)
+    scrollTrack:SetPoint("BOTTOMRIGHT", -4, 4)
+    ApplyDarkBackdrop(scrollTrack, COLORS.bg, COLORS.border)
+    self.sellScrollTrack = scrollTrack
+
+    local scrollThumb = scrollTrack:CreateTexture(nil, "OVERLAY")
+    scrollThumb:SetWidth(4)
+    scrollThumb:SetPoint("TOP", scrollTrack, "TOP", 0, -1)
+    scrollThumb:SetColorTexture(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 0.55)
+    scrollThumb:Hide()
+    self.sellScrollThumb = scrollThumb
+
+    local emptyText = listArea:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    emptyText:SetPoint("CENTER", 0, 4)
+    emptyText:SetJustifyH("CENTER")
+    emptyText:SetText("Aucun composant d'enchantement trouvé dans vos sacs.\nDésenchantez des objets dans l'onglet « Désenchantement » pour remplir votre stock.")
+    emptyText:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+    self.sellEmptyText = emptyText
+
+    self.sellRows = {}
+    self.ownedRows = {}
+    for i = 1, 16 do
+        self.sellRows[i] = self:CreateSellingRow(listArea, i)
+        self.ownedRows[i] = self:CreateOwnedAuctionRow(listArea, i)
+    end
+end
+
+function UI:CreateOwnedAuctionRow(parent, idx)
+    local row = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
+    row:SetHeight(SELL_ROW_HEIGHT)
+    row:SetPoint("TOPLEFT", 0, -((idx - 1) * SELL_ROW_HEIGHT))
+    row:SetPoint("TOPRIGHT", 0, -((idx - 1) * SELL_ROW_HEIGHT))
+    row:EnableMouse(true)
+    if row.SetBackdrop then
+        row:SetBackdrop(FLAT_BACKDROP)
+        row:SetBackdropColor(0, 0, 0, 0)
+        row:SetBackdropBorderColor(0, 0, 0, 0)
+    end
+
+    local bg = row:CreateTexture(nil, "BACKGROUND")
+    bg:SetPoint("TOPLEFT", 1, -1)
+    bg:SetPoint("BOTTOMRIGHT", -1, 1)
+    local isAlt = (idx % 2 == 0)
+    if isAlt then
+        bg:SetColorTexture(COLORS.surfaceAlt[1], COLORS.surfaceAlt[2], COLORS.surfaceAlt[3], 0.55)
+    else
+        bg:SetColorTexture(0, 0, 0, 0)
+    end
+    row.bg = bg
+    row.isAlt = isAlt
+    row.isCancelTarget = false
+    row.isUndercutRow = false
+
+    local icon = row:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(20, 20)
+    icon:SetPoint("LEFT", 4, 0)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    row.icon = icon
+
+    local nameText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    nameText:SetPoint("LEFT", icon, "RIGHT", 6, 0)
+    nameText:SetWidth(192)
+    nameText:SetJustifyH("LEFT")
+    if nameText.SetWordWrap then
+        nameText:SetWordWrap(false)
+    end
+    row.nameText = nameText
+
+    -- Two-line price cell: top = your unit price, bottom = cheapest AH price / status
+    local unitText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    unitText:SetPoint("TOPRIGHT", row, "TOPLEFT", 372, -3)
+    unitText:SetWidth(146)
+    unitText:SetJustifyH("RIGHT")
+    row.unitText = unitText
+
+    local marketText = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    marketText:SetPoint("BOTTOMRIGHT", row, "BOTTOMLEFT", 372, 3)
+    marketText:SetWidth(146)
+    marketText:SetJustifyH("RIGHT")
+    row.marketText = marketText
+
+    local timeText = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    timeText:SetPoint("LEFT", 376, 0)
+    timeText:SetWidth(74)
+    timeText:SetJustifyH("CENTER")
+    timeText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+    row.timeText = timeText
+
+    local netText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    netText:SetPoint("LEFT", 454, 0)
+    netText:SetWidth(78)
+    netText:SetJustifyH("RIGHT")
+    row.netText = netText
+
+    local cancelBtn = CreateFlatButton(row, 62, 22, "Annuler")
+    cancelBtn:SetPoint("LEFT", 536, 0)
+    cancelBtn:SetScript("OnClick", function()
+        if row.owned and Selling then
+            Selling:CancelOwnedAuction(row.owned, false)
+        end
+    end)
+    cancelBtn.onEnterTooltip = function(self)
+        if not row.owned then return end
+        local o = row.owned
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if not Core:IsAHOpen() then
+            GameTooltip:SetText("Hôtel des Ventes fermé", 0.94, 0.27, 0.27)
+            GameTooltip:AddLine("Ouvrez l'Hôtel des Ventes pour annuler cette enchère.", 0.8, 0.8, 0.8, true)
+        elseif o.isUndercut then
+            GameTooltip:SetText("Enchère dépassée (Undercut)", 0.94, 0.27, 0.27)
+            GameTooltip:AddDoubleLine("Ton prix :", Data:FormatMoney(o.unitPrice), 0.8, 0.8, 0.8, 1, 1, 1)
+            GameTooltip:AddDoubleLine("Min. HV actuel :", Data:FormatMoney(o.marketLowest), 0.96, 0.62, 0.04, 1, 1, 1)
+            GameTooltip:AddLine("Cliquez pour annuler cette vente (les objets iront dans votre boîte aux lettres).", 0.75, 0.78, 0.82, true)
+        else
+            GameTooltip:SetText("Annuler cette enchère (1 clic)", 0.96, 0.62, 0.04)
+            GameTooltip:AddLine("Votre prix est actuellement le meilleur (ou non scanné). Cliquez pour annuler quand même.", 0.8, 0.8, 0.8, true)
+        end
+        GameTooltip:Show()
+    end
+    row.cancelBtn = cancelBtn
+
+    local soldBadge = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    soldBadge:SetPoint("LEFT", 536, 0)
+    soldBadge:SetWidth(62)
+    soldBadge:SetJustifyH("CENTER")
+    soldBadge:SetText("|cff4ADE80VENDU|r")
+    soldBadge:Hide()
+    row.soldBadge = soldBadge
+
+    row:SetScript("OnEnter", function(self)
+        self.bg:SetColorTexture(COLORS.rowHover[1], COLORS.rowHover[2], COLORS.rowHover[3], COLORS.rowHover[4])
+        if self.owned then
+            local o = self.owned
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            if o.itemLink then
+                GameTooltip.ssSuppressHook = true
+                GameTooltip:SetHyperlink(o.itemLink)
+                GameTooltip.ssSuppressHook = false
+            else
+                GameTooltip:SetText(o.itemName or "Enchère")
+            end
+            GameTooltip:AddLine(" ")
+            if o.isSold then
+                GameTooltip:AddLine(Tr("|cff4ADE80SalvageSniper — Vendu (en route boîte aux lettres)|r", "|cff4ADE80SalvageSniper — Sold (on its way to mail)|r"))
+                GameTooltip:AddDoubleLine(Tr("Quantité vendue :", "Quantity sold:"), "x" .. tostring(o.quantity or 1), 0.75, 0.78, 0.82, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Tr("Prix unitaire :", "Unit price:"), Data:FormatMoney(o.unitPrice), 0.75, 0.78, 0.82, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Tr("Or net à recevoir (-5%) :", "Net gold incoming (-5%):"), "|cff60A5FA" .. Data:FormatMoney(o.totalNet) .. "|r", 0.38, 0.65, 0.98, 1, 1, 1)
+                if o.timeLeftLabel then
+                    GameTooltip:AddDoubleLine(Tr("Livraison boîte :", "Mail ETA:"), o.timeLeftLabel, 0.75, 0.78, 0.82, 0.38, 0.65, 0.98)
+                end
+            else
+                GameTooltip:AddLine(Tr("|cffA3E635SalvageSniper — En vente à l'HV|r", "|cffA3E635SalvageSniper — Listed on AH|r"))
+                GameTooltip:AddDoubleLine(Tr("Quantité :", "Quantity:"), "x" .. tostring(o.quantity or 1), 0.75, 0.78, 0.82, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Tr("Ton prix unitaire :", "Your unit price:"), Data:FormatMoney(o.unitPrice, false, true), 0.75, 0.78, 0.82, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Tr("Valeur brute :", "Gross value:"), Data:FormatMoney(o.totalGross), 0.75, 0.78, 0.82, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Tr("Gain net estimé (-5%) :", "Est. net payout (-5%):"), "|cffA3E635" .. Data:FormatMoney(o.totalNet) .. "|r", 0.64, 0.90, 0.21, 1, 1, 1)
+                if o.marketLowest and o.marketLowest > 0 then
+                    if o.isUndercut then
+                        local diff = (o.unitPrice or 0) - o.marketLowest
+                        GameTooltip:AddDoubleLine(Tr("Statut marché :", "Market status:"), "|cffEF4444UNDERCUT (min AH: " .. Data:FormatMoney(o.marketLowest, false, true) .. ")|r", 0.94, 0.27, 0.27, 1, 1, 1)
+                        if diff > 0 then
+                            GameTooltip:AddDoubleLine(Tr("Écart unitaire :", "Unit spread:"), "|cffF59E0B+" .. Data:FormatMoney(diff, false, true) .. Tr(" au-dessus|r", " above|r"), 0.75, 0.78, 0.82, 1, 1, 1)
+                        end
+                    else
+                        GameTooltip:AddDoubleLine(Tr("Statut marché :", "Market status:"), Tr("|cffA3E635Meilleur prix HV|r", "|cffA3E635Lowest AH price|r"), 0.64, 0.90, 0.21, 1, 1, 1)
+                    end
+                    if o.marketTotalQty and o.marketTotalQty > 0 then
+                        GameTooltip:AddDoubleLine(Tr("Volume total HV :", "Total AH volume:"), tostring(o.marketTotalQty) .. " u.", 0.75, 0.78, 0.82, 0.85, 0.87, 0.90)
+                    end
+                else
+                    GameTooltip:AddDoubleLine(Tr("Statut marché :", "Market status:"), Tr("|cff6B7280Cliquez sur « Actualiser prix » pour vérifier|r", "|cff6B7280Click 'Refresh prices' to check|r"), 0.6, 0.6, 0.6, 1, 1, 1)
+                end
+            end
+            GameTooltip:Show()
+        end
+    end)
+
+    row:SetScript("OnLeave", function(self)
+        if self.isCancelTarget then
+            self.bg:SetColorTexture(COLORS.dangerFill[1], COLORS.dangerFill[2], COLORS.dangerFill[3], 0.70)
+        elseif self.isUndercutRow then
+            self.bg:SetColorTexture(COLORS.dangerFill[1], COLORS.dangerFill[2], COLORS.dangerFill[3], 0.32)
+        elseif self.isAlt then
+            self.bg:SetColorTexture(COLORS.surfaceAlt[1], COLORS.surfaceAlt[2], COLORS.surfaceAlt[3], 0.55)
+        else
+            self.bg:SetColorTexture(0, 0, 0, 0)
+        end
+        GameTooltip:Hide()
+    end)
+
+    row:Hide()
+    return row
+end
+
+function UI:CreateSellingRow(parent, idx)
+    local row = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
+    row:SetHeight(SELL_ROW_HEIGHT)
+    row:SetPoint("TOPLEFT", 0, -((idx - 1) * SELL_ROW_HEIGHT))
+    row:SetPoint("TOPRIGHT", 0, -((idx - 1) * SELL_ROW_HEIGHT))
+    row:EnableMouse(true)
+    if row.SetBackdrop then
+        row:SetBackdrop(FLAT_BACKDROP)
+        row:SetBackdropColor(0, 0, 0, 0)
+        row:SetBackdropBorderColor(0, 0, 0, 0)
+    end
+
+    local bg = row:CreateTexture(nil, "BACKGROUND")
+    bg:SetPoint("TOPLEFT", 1, -1)
+    bg:SetPoint("BOTTOMRIGHT", -1, 1)
+    local isAlt = (idx % 2 == 0)
+    if isAlt then
+        bg:SetColorTexture(COLORS.surfaceAlt[1], COLORS.surfaceAlt[2], COLORS.surfaceAlt[3], 0.55)
+    else
+        bg:SetColorTexture(0, 0, 0, 0)
+    end
+    row.bg = bg
+    row.isAlt = isAlt
+    row.isSellTarget = false
+
+    local cb = CreateMinimalCheckbox(row, 14)
+    cb:SetPoint("LEFT", 7, 0)
+    cb:SetScript("OnClick", function()
+        if row.entry and Selling then
+            Selling:ToggleItemChecked(row.entry)
+        end
+    end)
+    row.checkbox = cb
+
+    local icon = row:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(20, 20)
+    icon:SetPoint("LEFT", 32, 0)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    row.icon = icon
+
+    local nameText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    nameText:SetPoint("LEFT", icon, "RIGHT", 6, 0)
+    nameText:SetWidth(188)
+    nameText:SetJustifyH("LEFT")
+    if nameText.SetWordWrap then
+        nameText:SetWordWrap(false)
+    end
+    row.nameText = nameText
+
+    local priceText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    priceText:SetPoint("LEFT", 250, 0)
+    priceText:SetWidth(132)
+    priceText:SetJustifyH("RIGHT")
+    row.priceText = priceText
+
+    -- Clickable per-row stack size override pill
+    local stackBtn = CreateFlatButton(row, 66, 20, "1x1")
+    stackBtn:SetPoint("LEFT", 387, 0)
+    stackBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.muted)
+    stackBtn.onEnterTooltip = function(self)
+        if not row.entry then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Découpage des piles", 0.64, 0.90, 0.21)
+        GameTooltip:AddLine("Configuration : " .. (row.entry.stackLabel or ""), 0.9, 0.9, 0.9)
+        GameTooltip:AddLine("Cliquez pour surcharger ce composant (Max -> x5 -> x1 -> Global).", 0.65, 0.68, 0.74, true)
+        GameTooltip:Show()
+    end
+    stackBtn:SetScript("OnClick", function()
+        if row.entry and Selling then
+            Selling:CycleRowStackOverride(row.entry)
+        end
+    end)
+    row.stackBtn = stackBtn
+
+    local netText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    netText:SetPoint("LEFT", 458, 0)
+    netText:SetWidth(74)
+    netText:SetJustifyH("RIGHT")
+    row.netText = netText
+
+    local postBtn = CreateFlatButton(row, 60, 22, "Poster")
+    postBtn:SetPoint("LEFT", 537, 0)
+    postBtn:SetScript("OnClick", function()
+        if row.entry and Selling then
+            Selling:PostItem(row.entry, false)
+        end
+    end)
+    postBtn.onEnterTooltip = function(self)
+        if not row.entry then return end
+        local e = row.entry
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if not Core:IsAHOpen() then
+            GameTooltip:SetText("Hôtel des Ventes fermé", 0.94, 0.27, 0.27)
+            GameTooltip:AddLine("Ouvrez l'Hôtel des Ventes pour mettre en vente.", 0.8, 0.8, 0.8, true)
+        elseif e.isSuspicious and not e.manualOverride then
+            GameTooltip:SetText("Protection anti-appât active", 0.96, 0.62, 0.04)
+            GameTooltip:AddLine("Raison : " .. (e.suspiciousReason or "Prix suspect"), 0.9, 0.9, 0.9)
+            GameTooltip:AddLine("Cochez la case à gauche pour valider manuellement ce prix.", 0.75, 0.78, 0.82, true)
+        else
+            GameTooltip:SetText("Mettre en vente (1 clic)", 0.64, 0.90, 0.21)
+            GameTooltip:AddDoubleLine("Prix unitaire :", Data:FormatMoney(e.unitSellPrice), 0.8, 0.8, 0.8, 1, 1, 1)
+            GameTooltip:AddDoubleLine("Piles :", e.stackLabel or "", 0.8, 0.8, 0.8, 1, 1, 1)
+            GameTooltip:AddDoubleLine("Revenu net estimé :", Data:FormatMoney(e.totalNet), 0.64, 0.90, 0.21, 1, 1, 1)
+        end
+        GameTooltip:Show()
+    end
+    row.postBtn = postBtn
+
+    row:SetScript("OnEnter", function(self)
+        self.bg:SetColorTexture(COLORS.rowHover[1], COLORS.rowHover[2], COLORS.rowHover[3], COLORS.rowHover[4])
+        if self.entry then
+            local e = self.entry
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            if e.itemLink then
+                GameTooltip.ssSuppressHook = true
+                GameTooltip:SetHyperlink(e.itemLink)
+                GameTooltip.ssSuppressHook = false
+            else
+                GameTooltip:SetText(e.itemName or "Composant")
+            end
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine(Tr("|cffA3E635SalvageSniper — Mise en vente|r", "|cffA3E635SalvageSniper — Posting|r"))
+            GameTooltip:AddDoubleLine(Tr("Quantité en sacs :", "Quantity in bags:"), "x" .. tostring(e.totalCount), 0.75, 0.78, 0.82, 1, 1, 1)
+            GameTooltip:AddDoubleLine(Tr("Prix min. HV :", "AH min price:"), Data:FormatMoney(e.lowestBuyout, false, true), 0.75, 0.78, 0.82, 1, 1, 1)
+            GameTooltip:AddDoubleLine(Tr("Ton prix (undercut) :", "Your price (undercut):"), Data:FormatMoney(e.unitSellPrice, false, true), 0.75, 0.78, 0.82, 1, 1, 1)
+            GameTooltip:AddDoubleLine(Tr("Revente PNJ :", "Vendor sell:"), Data:FormatMoney(e.sellPrice), 0.75, 0.78, 0.82, 1, 1, 1)
+            GameTooltip:AddDoubleLine(Tr("Revenu net (-5% HV) :", "Net payout (-5% AH):"), "|cffA3E635" .. Data:FormatMoney(e.totalNet) .. "|r", 0.64, 0.90, 0.21, 1, 1, 1)
+            if e.isSuspicious then
+                GameTooltip:AddLine(Tr("Alerte : ", "Warning: ") .. (e.suspiciousReason or Tr("Prix suspect", "Suspicious price")) .. (e.manualOverride and Tr(" (validé manuellement)", " (manually confirmed)") or Tr(" — bloqué par sécurité", " — safety locked")), 0.96, 0.62, 0.04, true)
+            end
+            GameTooltip:Show()
+        end
+    end)
+
+    row:SetScript("OnLeave", function(self)
+        if self.isSellTarget then
+            self.bg:SetColorTexture(COLORS.accentFill[1], COLORS.accentFill[2], COLORS.accentFill[3], 0.65)
+        elseif self.isAlt then
+            self.bg:SetColorTexture(COLORS.surfaceAlt[1], COLORS.surfaceAlt[2], COLORS.surfaceAlt[3], 0.55)
+        else
+            self.bg:SetColorTexture(0, 0, 0, 0)
+        end
+        GameTooltip:Hide()
+    end)
+
+    row:Hide()
+    return row
+end
+
+function UI:GetVisibleSellRowCount()
+    if not Core.db then
+        return 9
+    end
+    local contentH = WINDOW_HEIGHT - TITLE_BAR_HEIGHT - TAB_BAR_HEIGHT
+    local hasArb = (Selling and #Selling.arbitrageTips > 0)
+    local essH = Core.db.settings.essenceCollapsed and 22 or (22 + ESSENCE_BODY_HEIGHT)
+    local topOffset = 6 + 84 + (hasArb and 29 or 0) + 5 + 84 + 6 + essH + 6
+    local bottomReserved = Core.db.settings.sellWheelEnabled and 38 or 10
+    local listAreaH = (contentH - topOffset - bottomReserved) - 50
+    return math.max(1, math.min(#self.sellRows, math.floor(listAreaH / SELL_ROW_HEIGHT)))
+end
+
+function UI:ScrollSellingList(delta)
+    if not Selling then return end
+    local total = (self.sellSubTab == "OWNED") and #Selling:GetFilteredOwnedListings() or #Selling.items
+    local visible = self:GetVisibleSellRowCount()
+    local maxOffset = math.max(0, total - visible)
+    self.sellScrollOffset = math.max(0, math.min(maxOffset, self.sellScrollOffset + delta))
+    self:RefreshSellingList()
+end
+
+function UI:UpdateSellControls()
+    if not self.isInitialized or not Core.db then
+        return
+    end
+
+    -- Undercut preset highlight & custom box sync
+    local ucMode = Core.db.undercutMode or "COPPER"
+    local ucVal = Core.db.undercutValue or 1
+    local activePreset = nil
+    if ucMode == "ALIGN" or ucVal == 0 then
+        activePreset = "ALIGN"
+    elseif ucMode == "COPPER" and ucVal == 1 then
+        activePreset = "COPPER_1"
+    elseif ucMode == "SILVER" and ucVal == 1 then
+        activePreset = "SILVER_1"
+    end
+
+    for id, btn in pairs(self.sellUndercutButtons) do
+        if id == activePreset then
+            btn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+        else
+            btn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
+        end
+    end
+
+    if self.sellUCBox and not self.sellUCBox:HasFocus() then
+        self.sellUCBox:SetText(tostring(ucMode == "ALIGN" and 0 or ucVal))
+    end
+    if self.sellUCUnitBtn then
+        self.sellUCUnitBtn.label:SetText(ucMode == "SILVER" and Tr("pa", "s") or Tr("pc", "c"))
+        if activePreset == nil then
+            self.sellUCUnitBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+        else
+            self.sellUCUnitBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
+        end
+    end
+
+    -- Duration buttons
+    local dur = Core.db.settings.sellDuration or 2
+    for id, btn in pairs(self.sellDurationButtons) do
+        if id == dur then
+            btn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+        else
+            btn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
+        end
+    end
+
+    -- Stack buttons
+    local stk = Core.db.settings.sellStackMode or "MAX"
+    for id, btn in pairs(self.sellStackButtons) do
+        if id == stk then
+            btn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+        else
+            btn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
+        end
+    end
+
+    -- Sell wheel checkbox & modifier pills
+    if self.sellWheelCheck then
+        self.sellWheelCheck:SetChecked(Core.db.settings.sellWheelEnabled)
+    end
+    if self.sellTooltipCheck then
+        self.sellTooltipCheck:SetChecked(Core.db.enableTooltip ~= false)
+    end
+    local activeMod = Core.db.settings.sellWheelModifier or "CTRL"
+    for modId, mBtn in pairs(self.sellWheelModButtons) do
+        if modId == activeMod then
+            if Core.db.settings.sellWheelEnabled then
+                mBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+            else
+                mBtn:SetStyle(COLORS.rowHover, COLORS.rowHover, COLORS.muted, COLORS.accent, COLORS.text)
+            end
+        else
+            mBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
+        end
+    end
+end
+
+function UI:UpdateSellFooter()
+    if not self.sellWheelFooter or not self.sellListPanel or not Core.db then
+        return
+    end
+
+    local enabled = Core.db.settings.sellWheelEnabled
+    local mod = Core.db.settings.sellWheelModifier or "CTRL"
+
+    local topAnchor = self.essenceContainer or self.sellSettingsBar
+
+    if not enabled then
+        self.sellWheelFooter:Hide()
+        self.sellListPanel:ClearAllPoints()
+        self.sellListPanel:SetPoint("TOPLEFT", topAnchor, "BOTTOMLEFT", 0, -6)
+        self.sellListPanel:SetPoint("BOTTOMRIGHT", self.sellTabFrame, "BOTTOMRIGHT", -10, 10)
+        return
+    end
+
+    self.sellWheelFooter:Show()
+    self.sellListPanel:ClearAllPoints()
+    self.sellListPanel:SetPoint("TOPLEFT", topAnchor, "BOTTOMLEFT", 0, -6)
+    self.sellListPanel:SetPoint("BOTTOMRIGHT", self.sellWheelFooter, "TOPRIGHT", 0, 6)
+
+    local modText = "Ctrl + Scroll"
+    if mod == "SHIFT" then
+        modText = "Shift + Scroll"
+    elseif mod == "NONE" then
+        modText = Tr("Scroll (survol)", "Scroll (hover)")
+    elseif mod == "DIRECT" then
+        modText = Tr("Scroll libre (sans touche)", "Free scroll (no key)")
+    end
+
+    local isOwned = (self.sellSubTab == "OWNED")
+    local ownedSummary = Selling and Selling:GetOwnedSummary() or nil
+    local ucCount = ownedSummary and ownedSummary.undercutCount or 0
+
+    if InCombatLockdown and InCombatLockdown() then
+        ApplyDarkBackdrop(self.sellWheelFooter, COLORS.surface, COLORS.danger)
+        self.sellWheelFooter.dot:SetColorTexture(COLORS.danger[1], COLORS.danger[2], COLORS.danger[3], 1)
+        self.sellWheelFooter.text:SetTextColor(COLORS.danger[1], COLORS.danger[2], COLORS.danger[3], 1)
+        self.sellWheelFooter.text:SetText(Tr("Molette Vente suspendue en combat", "Selling Wheel suspended in combat"))
+    elseif Selling and Selling.wheelBindingsActive then
+        if isOwned then
+            local col = (ucCount > 0) and COLORS.danger or COLORS.accent
+            local fill = (ucCount > 0) and COLORS.dangerFill or COLORS.accentFill
+            ApplyDarkBackdrop(self.sellWheelFooter, fill, col)
+            self.sellWheelFooter.dot:SetColorTexture(col[1], col[2], col[3], 1)
+            self.sellWheelFooter.text:SetTextColor(col[1], col[2], col[3], 1)
+            self.sellWheelFooter.text:SetText(TrF("Molette Annulation active : %s pour annuler le prochain undercut (%d)", "Cancel Wheel active: %s to cancel next undercut (%d)", modText, ucCount))
+        else
+            ApplyDarkBackdrop(self.sellWheelFooter, COLORS.accentFill, COLORS.accent)
+            self.sellWheelFooter.dot:SetColorTexture(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+            self.sellWheelFooter.text:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+            self.sellWheelFooter.text:SetText(Tr("Molette Vente active : ", "Selling Wheel active: ") .. modText .. Tr(" pour poster le 1er composant coché", " to post top checked material"))
+        end
+    elseif not Core:IsAHOpen() then
+        ApplyDarkBackdrop(self.sellWheelFooter, COLORS.surface, COLORS.border)
+        self.sellWheelFooter.dot:SetColorTexture(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+        self.sellWheelFooter.text:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+        self.sellWheelFooter.text:SetText(isOwned and Tr("Molette Annulation en veille — ouvrez l'HV pour annuler", "Cancel Wheel standby — open AH to cancel") or Tr("Molette Vente en veille — ouvrez l'HV pour poster", "Selling Wheel standby — open AH to post"))
+    elseif Selling and Selling:IsWheelModeEligible() and mod == "NONE" then
+        ApplyDarkBackdrop(self.sellWheelFooter, COLORS.amberFill, COLORS.amber)
+        self.sellWheelFooter.dot:SetColorTexture(COLORS.amber[1], COLORS.amber[2], COLORS.amber[3], 1)
+        self.sellWheelFooter.text:SetTextColor(COLORS.amber[1], COLORS.amber[2], COLORS.amber[3], 1)
+        self.sellWheelFooter.text:SetText(isOwned and Tr("Molette prête : survolez cette fenêtre + Scroll pour annuler un undercut", "Wheel ready: hover this window + Scroll to cancel an undercut") or Tr("Molette Vente prête : survolez cette fenêtre + Scroll pour poster", "Selling Wheel ready: hover this window + Scroll to post"))
+    else
+        ApplyDarkBackdrop(self.sellWheelFooter, COLORS.surface, COLORS.border)
+        self.sellWheelFooter.dot:SetColorTexture(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+        self.sellWheelFooter.text:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+        self.sellWheelFooter.text:SetText((isOwned and Tr("Molette Annulation prête (", "Cancel Wheel ready (") or Tr("Molette Vente prête (", "Selling Wheel ready (")) .. modText .. ")")
+    end
+end
+
+function UI:RefreshSellingList()
+    if not self.isInitialized or not Selling then
+        return
+    end
+
+    -- 1. Update Top Financial Summary Card (Pocket Gold + Bags + Active AH + Pending Mail)
+    local pocketGold = (GetMoney and GetMoney()) or 0
+    local totalUnits, checkedUnits, checkedNet = Selling:GetFinancialSummary()
+    local owned = Selling:GetOwnedSummary()
+    local ownedListings = owned and owned.totalListings or 0
+    local ownedUnits = owned and owned.totalUnits or 0
+    local ownedNet = owned and owned.totalNet or 0
+    local undercutCount = owned and owned.undercutCount or 0
+    local soldCount = owned and owned.soldCount or 0
+    local soldUnits = owned and owned.soldUnits or 0
+    local soldNet = owned and owned.soldNet or 0
+    local grandTotal = pocketGold + checkedNet + ownedNet + soldNet
+
+    if self.sellBagLineText then
+        self.sellBagLineText:SetText(TrF(
+            "En sacs : |cffF3F4F6%d|r (%d sél.)  ->  |cffA3E635%s|r nets",
+            "In bags: |cffF3F4F6%d|r (%d sel.)  ->  |cffA3E635%s|r net",
+            totalUnits,
+            checkedUnits,
+            Data:FormatMoney(checkedNet)
+        ))
+    end
+    if self.sellOwnedLineText then
+        if undercutCount > 0 then
+            self.sellOwnedLineText:SetText(TrF(
+                "En vente HV : |cffF3F4F6%d|r ench. · |cffEF4444%d undercut|r  ->  |cffA3E635%s|r nets",
+                "Listed AH: |cffF3F4F6%d|r · |cffEF4444%d undercut|r  ->  |cffA3E635%s|r net",
+                ownedListings,
+                undercutCount,
+                Data:FormatMoney(ownedNet)
+            ))
+        else
+            self.sellOwnedLineText:SetText(TrF(
+                "En vente HV : |cffF3F4F6%d|r ench. (%d u.)  ->  |cffA3E635%s|r nets",
+                "Listed AH: |cffF3F4F6%d|r (%d u.)  ->  |cffA3E635%s|r net",
+                ownedListings,
+                ownedUnits,
+                Data:FormatMoney(ownedNet)
+            ))
+        end
+    end
+    if self.sellSoldLineText then
+        if soldCount > 0 then
+            self.sellSoldLineText:SetText(TrF(
+                "Vendu (boîte) : |cff60A5FA%d|r (%d u.)  ->  |cff60A5FA+%s|r nets",
+                "Sold (mail): |cff60A5FA%d|r (%d u.)  ->  |cff60A5FA+%s|r net",
+                soldCount,
+                soldUnits,
+                Data:FormatMoney(soldNet)
+            ))
+        else
+            self.sellSoldLineText:SetText(Tr("Vendu (boîte) : 0  ->  |cff6B72800c|r", "Sold (mail): 0  ->  |cff6B72800c|r"))
+        end
+    end
+    if self.sellPocketText then
+        self.sellPocketText:SetText(Tr("Sur vous : ", "On hand: ") .. Data:FormatMoney(pocketGold))
+    end
+    if self.sellNetGainText then
+        self.sellNetGainText:SetText(Tr("Or total estimé : |cffD9F99D", "Est. total gold: |cffD9F99D") .. Data:FormatMoney(grandTotal) .. "|r")
+    end
+    if self.sellPriceAgeText and Core.db then
+        local ts = Core.db.lastMaterialsScan
+        if ts and ts > 0 then
+            self.sellPriceAgeText:SetText(Tr("Prix : |cffF3F4F6", "Prices: |cffF3F4F6") .. Data:FormatTimestamp(ts) .. "|r")
+        else
+            self.sellPriceAgeText:SetText(Tr("Prix : |cffF59E0BJamais|r", "Prices: |cffF59E0BNever|r"))
+        end
+    end
+
+    -- 2. Show/hide Essence Arbitrage Synergy banner and anchor settingsBar dynamically
+    if self.sellArbitrageBanner and self.sellSettingsBar then
+        if #Selling.arbitrageTips > 0 then
+            self.sellArbitrageBanner.text:SetText(Selling.arbitrageTips[1].text)
+            self.sellArbitrageBanner:Show()
+            self.sellSettingsBar:ClearAllPoints()
+            self.sellSettingsBar:SetPoint("TOPLEFT", self.sellArbitrageBanner, "BOTTOMLEFT", 0, -5)
+            self.sellSettingsBar:SetPoint("TOPRIGHT", self.sellArbitrageBanner, "BOTTOMRIGHT", 0, -5)
+        else
+            self.sellArbitrageBanner:Hide()
+            self.sellSettingsBar:ClearAllPoints()
+            self.sellSettingsBar:SetPoint("TOPLEFT", self.sellSummaryCard, "BOTTOMLEFT", 0, -5)
+            self.sellSettingsBar:SetPoint("TOPRIGHT", self.sellSummaryCard, "BOTTOMRIGHT", 0, -5)
+        end
+    end
+
+    -- 3. Sub-tab button visuals & header buttons
+    local isOwnedView = (self.sellSubTab == "OWNED")
+    local ahOpen = Core:IsAHOpen()
+    if self.sellBagsSubBtn and self.sellOwnedSubBtn then
+        self.sellBagsSubBtn.label:SetText(TrF("En sacs (%d)", "In bags (%d)", #Selling.items))
+        if undercutCount > 0 then
+            self.sellOwnedSubBtn.label:SetText(TrF("En vente (%d · |cffEF4444%d|r)", "Listed (%d · |cffEF4444%d|r)", ownedListings, undercutCount))
+        else
+            self.sellOwnedSubBtn.label:SetText(TrF("En vente HV (%d)", "Listed AH (%d)", ownedListings))
+        end
+        if isOwnedView then
+            self.sellBagsSubBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
+            self.sellOwnedSubBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+        else
+            self.sellBagsSubBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+            self.sellOwnedSubBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
+        end
+    end
+
+    if self.sellCheckBtn and self.sellUncheckBtn then
+        if isOwnedView then
+            self.sellCheckBtn:Hide()
+            self.sellUncheckBtn:Hide()
+            if self.sellTTLblBtn then self.sellTTLblBtn:Hide() end
+            if self.sellTooltipCheck then self.sellTooltipCheck:Hide() end
+            if self.sellCancelUCBtn then
+                self.sellCancelUCBtn:Show()
+                self.sellCancelUCBtn.label:SetText(TrF("Annuler undercut (%d)", "Cancel undercut (%d)", undercutCount))
+                if ahOpen and undercutCount > 0 then
+                    self.sellCancelUCBtn:SetStyle(COLORS.dangerFill, COLORS.dangerFill, COLORS.danger, COLORS.danger, COLORS.danger)
+                else
+                    self.sellCancelUCBtn:SetStyle(COLORS.bg, COLORS.bg, COLORS.border, COLORS.border, COLORS.dim)
+                end
+            end
+            if self.sellOwnedFilterButtons then
+                local activeF = Selling.ownedFilter or "ALL"
+                for fId, fBtn in pairs(self.sellOwnedFilterButtons) do
+                    fBtn:Show()
+                    if fId == activeF then
+                        if fId == "UNDERCUT" and undercutCount > 0 then
+                            fBtn:SetStyle(COLORS.dangerFill, COLORS.dangerFill, COLORS.danger, COLORS.danger, COLORS.danger)
+                        else
+                            fBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+                        end
+                    else
+                        fBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
+                    end
+                end
+            end
+        else
+            self.sellCheckBtn:Show()
+            self.sellUncheckBtn:Show()
+            if self.sellTTLblBtn then self.sellTTLblBtn:Show() end
+            if self.sellTooltipCheck then self.sellTooltipCheck:Show() end
+            if self.sellCancelUCBtn then self.sellCancelUCBtn:Hide() end
+            if self.sellOwnedFilterButtons then
+                for _, fBtn in pairs(self.sellOwnedFilterButtons) do
+                    fBtn:Hide()
+                end
+            end
+        end
+    end
+
+    if self.sellBagsColBar and self.sellOwnedColBar then
+        if isOwnedView then
+            self.sellBagsColBar:Hide()
+            self.sellOwnedColBar:Show()
+        else
+            self.sellBagsColBar:Show()
+            self.sellOwnedColBar:Hide()
+        end
+    end
+
+    local visible = self:GetVisibleSellRowCount()
+
+    -- 4A. Render "En vente HV" sub-view (individual auctions: UNDERCUT -> OK -> SOLD)
+    if isOwnedView then
+        for i = 1, #self.sellRows do
+            self.sellRows[i]:Hide()
+        end
+
+        local list = Selling:GetFilteredOwnedListings() or {}
+        local total = #list
+        local maxOffset = math.max(0, total - visible)
+        if self.sellScrollOffset > maxOffset then
+            self.sellScrollOffset = maxOffset
+        end
+
+        if total == 0 then
+            local filterMode = Selling.ownedFilter or "ALL"
+            if filterMode == "UNDERCUT" then
+                self.sellEmptyText:SetText(Tr("Aucune enchère dépassée (undercut) !\nCliquez sur « Actualiser prix » pour revérifier le marché HV.", "No undercut auctions!\nClick 'Refresh prices' to re-check the AH market."))
+            elseif filterMode == "SOLD" then
+                self.sellEmptyText:SetText(Tr("Aucune vente en attente de livraison boîte aux lettres.", "No sold auctions pending mailbox delivery."))
+            elseif ahOpen then
+                self.sellEmptyText:SetText(Tr("Aucune enchère active ou vendue détectée à l'Hôtel des Ventes.\nPostez vos composants depuis « En sacs » ou cliquez sur « Actualiser ».", "No active or sold auctions found on the AH.\nPost materials from 'In bags' or click 'Refresh'."))
+            else
+                self.sellEmptyText:SetText(Tr("Aucune enchère enregistrée.\nOuvrez l'Hôtel des Ventes pour synchroniser vos ventes en cours.", "No auctions cached.\nOpen the Auction House to sync your active listings."))
+            end
+            self.sellEmptyText:Show()
+        else
+            self.sellEmptyText:Hide()
+        end
+
+        local firstUndercut = Selling:GetFirstUndercutListing()
+
+        for i = 1, #self.ownedRows do
+            local row = self.ownedRows[i]
+            local dataIdx = self.sellScrollOffset + i
+            local o = (i <= visible) and list[dataIdx] or nil
+            if o then
+                row.owned = o
+                row.isCancelTarget = (firstUndercut ~= nil and o == firstUndercut)
+                row.isUndercutRow = (not o.isSold and o.isUndercut) and true or false
+                row.icon:SetTexture(o.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+                row.nameText:SetText(string.format("|cffF3F4F6%dx|r %s", o.quantity or 1, o.itemLink or o.itemName))
+
+                local showExactCopper = (not o.isSold) and o.isUndercut and o.marketLowest and o.unitPrice
+                    and (math.floor(o.unitPrice / 100) == math.floor(o.marketLowest / 100))
+                row.unitText:SetText(Data:FormatMoney(o.unitPrice, false, showExactCopper))
+
+                if o.isSold then
+                    row.marketText:SetText(Tr("|cff4ADE80Vendu|r", "|cff4ADE80Sold|r"))
+                    row.timeText:SetText("|cff60A5FA" .. (o.timeLeftLabel or Tr("En route", "In transit")) .. "|r")
+                    row.netText:SetText("|cff60A5FA+" .. Data:FormatMoney(o.totalNet) .. "|r")
+                    row.cancelBtn:Hide()
+                    row.soldBadge:SetText(Tr("|cff4ADE80VENDU|r", "|cff4ADE80SOLD|r"))
+                    row.soldBadge:Show()
+                else
+                    if o.isUndercut and o.marketLowest and o.marketLowest > 0 then
+                        row.marketText:SetText("|cffEF4444Min: " .. Data:FormatMoney(o.marketLowest, false, showExactCopper) .. "|r")
+                    elseif o.marketLowest and o.marketLowest > 0 then
+                        row.marketText:SetText(Tr("|cffA3E635Meilleur prix|r", "|cffA3E635Best price|r"))
+                    else
+                        row.marketText:SetText(Tr("|cff6B7280Prix HV ?|r", "|cff6B7280AH price?|r"))
+                    end
+                    row.timeText:SetText("|cff9CA3AF" .. (o.timeLeftLabel or "—") .. "|r")
+                    row.netText:SetText("|cffA3E635" .. Data:FormatMoney(o.totalNet) .. "|r")
+                    row.soldBadge:Hide()
+                    row.cancelBtn:Show()
+
+                    local cancelLbl = Tr("Annuler", "Cancel")
+                    if o.pendingCancel then
+                        row.cancelBtn.label:SetText("...")
+                        row.cancelBtn:SetStyle(COLORS.bg, COLORS.bg, COLORS.border, COLORS.border, COLORS.dim)
+                    elseif not ahOpen then
+                        row.cancelBtn.label:SetText(cancelLbl)
+                        row.cancelBtn:SetStyle(COLORS.bg, COLORS.bg, COLORS.border, COLORS.border, COLORS.dim)
+                    elseif o.isUndercut then
+                        row.cancelBtn.label:SetText(cancelLbl)
+                        row.cancelBtn:SetStyle(COLORS.dangerFill, COLORS.dangerFill, COLORS.danger, COLORS.danger, COLORS.danger)
+                    else
+                        row.cancelBtn.label:SetText(cancelLbl)
+                        row.cancelBtn:SetStyle(COLORS.bg, COLORS.dangerFill, COLORS.border, COLORS.danger, COLORS.muted)
+                    end
+                end
+
+                -- Highlight top undercut row with red border, other undercut rows with subtle tint
+                if row.isCancelTarget then
+                    if row.SetBackdropBorderColor then
+                        row:SetBackdropBorderColor(COLORS.danger[1], COLORS.danger[2], COLORS.danger[3], 1)
+                    end
+                    row.bg:SetColorTexture(COLORS.dangerFill[1], COLORS.dangerFill[2], COLORS.dangerFill[3], 0.70)
+                elseif row.isUndercutRow then
+                    if row.SetBackdropBorderColor then
+                        row:SetBackdropBorderColor(0, 0, 0, 0)
+                    end
+                    row.bg:SetColorTexture(COLORS.dangerFill[1], COLORS.dangerFill[2], COLORS.dangerFill[3], 0.32)
+                else
+                    if row.SetBackdropBorderColor then
+                        row:SetBackdropBorderColor(0, 0, 0, 0)
+                    end
+                    if row.isAlt then
+                        row.bg:SetColorTexture(COLORS.surfaceAlt[1], COLORS.surfaceAlt[2], COLORS.surfaceAlt[3], 0.55)
+                    else
+                        row.bg:SetColorTexture(0, 0, 0, 0)
+                    end
+                end
+
+                row:Show()
+            else
+                row.owned = nil
+                row.isCancelTarget = false
+                row.isUndercutRow = false
+                if row.SetBackdropBorderColor then
+                    row:SetBackdropBorderColor(0, 0, 0, 0)
+                end
+                row:Hide()
+            end
+        end
+
+        if self.sellScrollThumb and self.sellScrollTrack then
+            if total > visible then
+                local trackH = self.sellScrollTrack:GetHeight() or 340
+                local thumbH = math.max(20, math.floor(trackH * (visible / total)))
+                local ratio = (maxOffset > 0) and (self.sellScrollOffset / maxOffset) or 0
+                local topOffset = math.floor((trackH - thumbH - 2) * ratio) + 1
+                self.sellScrollThumb:SetHeight(thumbH)
+                self.sellScrollThumb:ClearAllPoints()
+                self.sellScrollThumb:SetPoint("TOP", self.sellScrollTrack, "TOP", 0, -topOffset)
+                self.sellScrollThumb:Show()
+            else
+                self.sellScrollThumb:Hide()
+            end
+        end
+        return
+    end
+
+    -- 4B. Render "En sacs" sub-view
+    for i = 1, #self.ownedRows do
+        self.ownedRows[i]:Hide()
+    end
+
+    local items = Selling.items
+    local total = #items
+    local maxOffset = math.max(0, total - visible)
+    if self.sellScrollOffset > maxOffset then
+        self.sellScrollOffset = maxOffset
+    end
+
+    if total == 0 then
+        self.sellEmptyText:SetText(Tr("Aucun composant d'enchantement trouvé dans vos sacs.\nDésenchantez des objets dans l'onglet « Désenchantement » pour remplir votre stock.", "No enchanting materials found in your bags.\nDisenchant items in the 'Disenchant' tab to build stock."))
+        self.sellEmptyText:Show()
+    else
+        self.sellEmptyText:Hide()
+    end
+
+    local ahOpen = Core:IsAHOpen()
+    local firstReady = Selling:GetFirstReadyItem()
+
+    for i = 1, #self.sellRows do
+        local row = self.sellRows[i]
+        local dataIdx = self.sellScrollOffset + i
+        local entry = (i <= visible) and items[dataIdx] or nil
+
+        if entry then
+            row.entry = entry
+            row.isSellTarget = (firstReady ~= nil and entry == firstReady)
+            row.checkbox:SetChecked(entry.checked)
+            row.icon:SetTexture(entry.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+            row.nameText:SetText(string.format("|cffF3F4F6%dx|r %s", entry.totalCount, entry.itemLink or entry.itemName))
+
+            if entry.isSuspicious and not entry.manualOverride then
+                row.priceText:SetText("|cffF59E0B" .. (entry.suspiciousReason or "Prix suspect") .. "|r")
+            elseif entry.lowestBuyout and entry.unitSellPrice then
+                if entry.lowestBuyout == entry.unitSellPrice then
+                    row.priceText:SetText(Data:FormatMoney(entry.unitSellPrice))
+                else
+                    row.priceText:SetText(string.format("|cff6B7280%s|r -> %s", Data:FormatMoney(entry.lowestBuyout), Data:FormatMoney(entry.unitSellPrice)))
+                end
+            else
+                row.priceText:SetText("|cffF59E0BAbsent HV|r")
+            end
+
+            row.stackBtn.label:SetText(entry.stackLabel or "")
+            if entry.stackOverridden then
+                row.stackBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+            else
+                row.stackBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.muted)
+            end
+
+            if entry.totalNet and entry.totalNet > 0 then
+                row.netText:SetText("|cffA3E635" .. Data:FormatMoney(entry.totalNet) .. "|r")
+            else
+                row.netText:SetText("|cff6B7280—|r")
+            end
+
+            -- Highlight first ready-to-post row with lime border
+            if row.isSellTarget then
+                if row.SetBackdropBorderColor then
+                    row:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+                end
+                row.bg:SetColorTexture(COLORS.accentFill[1], COLORS.accentFill[2], COLORS.accentFill[3], 0.65)
+            else
+                if row.SetBackdropBorderColor then
+                    row:SetBackdropBorderColor(0, 0, 0, 0)
+                end
+                if row.isAlt then
+                    row.bg:SetColorTexture(COLORS.surfaceAlt[1], COLORS.surfaceAlt[2], COLORS.surfaceAlt[3], 0.55)
+                else
+                    row.bg:SetColorTexture(0, 0, 0, 0)
+                end
+            end
+
+            -- Style Poster button based on AH state & bait protection
+            local canPostNow = ahOpen and (not entry.pending) and (entry.unitSellPrice and entry.unitSellPrice > 0) and ((not entry.isSuspicious) or entry.manualOverride)
+            local postLbl = Tr("Poster", "Post")
+            if canPostNow then
+                row.postBtn.label:SetText(postLbl)
+                row.postBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+            elseif entry.isSuspicious and not entry.manualOverride then
+                row.postBtn.label:SetText(Tr("Bloqué", "Locked"))
+                row.postBtn:SetStyle(COLORS.amberFill, COLORS.amberFill, COLORS.amber, COLORS.amber, COLORS.amber)
+            else
+                row.postBtn.label:SetText(entry.pending and "..." or postLbl)
+                row.postBtn:SetStyle(COLORS.bg, COLORS.bg, COLORS.border, COLORS.border, COLORS.dim)
+            end
+
+            row:Show()
+        else
+            row.entry = nil
+            row.isSellTarget = false
+            if row.SetBackdropBorderColor then
+                row:SetBackdropBorderColor(0, 0, 0, 0)
+            end
+            row:Hide()
+        end
+    end
+
+    if self.sellScrollThumb and self.sellScrollTrack then
+        if total > visible then
+            local trackH = self.sellScrollTrack:GetHeight() or 360
+            local thumbH = math.max(20, math.floor(trackH * (visible / total)))
+            local ratio = (maxOffset > 0) and (self.sellScrollOffset / maxOffset) or 0
+            local topOffset = math.floor((trackH - thumbH - 2) * ratio) + 1
+            self.sellScrollThumb:SetHeight(thumbH)
+            self.sellScrollThumb:ClearAllPoints()
+            self.sellScrollThumb:SetPoint("TOP", self.sellScrollTrack, "TOP", 0, -topOffset)
+            self.sellScrollThumb:Show()
+        else
+            self.sellScrollThumb:Hide()
+        end
+    end
+end

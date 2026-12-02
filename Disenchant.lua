@@ -585,17 +585,29 @@ function Disenchant:CollectDELootDelta()
 
     local s = self:EnsureSessionDB()
     local gainedAny = false
+    local gainedDeltas = {}
+    local gainedNet = 0
     for matKey, d in pairs(deltas) do
         if d > 0 then
             s.loot[matKey] = (s.loot[matKey] or 0) + d
+            gainedDeltas[matKey] = d
+            local unitP = Data:GetMaterialPrice(matKey, Core.db.prices)
+                or Data:GetEffectiveMaterialPrice(matKey, Core.db.prices)
+                or 0
+            gainedNet = gainedNet + math.floor((unitP * d * Data.AH_TAX_MULTIPLIER) + 0.5)
             gainedAny = true
         end
     end
 
-    if gainedAny and NS.UI then
-        NS.UI:UpdateDESessionCard()
-        if #self.items == 0 then
-            NS.UI:RefreshDisenchantList()
+    if gainedAny then
+        if Core.RecordHistoryDELoot then
+            Core:RecordHistoryDELoot(gainedDeltas, gainedNet)
+        end
+        if NS.UI then
+            NS.UI:UpdateDESessionCard()
+            if #self.items == 0 then
+                NS.UI:RefreshDisenchantList()
+            end
         end
     end
     return gainedAny
@@ -750,10 +762,17 @@ function Disenchant:OnSpellcastSucceeded(unit, _, spellID)
         local s = self:EnsureSessionDB()
         s.disenchanted = (s.disenchanted or 0) + 1
         self.sessionDisenchanted = s.disenchanted
+        local castEV = 0
+        local castNPC = 0
         if self.activeDEItem then
-            s.expectedEV = (s.expectedEV or 0) + (self.activeDEItem.ev or 0)
-            s.npcValue = (s.npcValue or 0) + (self.activeDEItem.sellPrice or 0)
+            castEV = self.activeDEItem.ev or 0
+            castNPC = self.activeDEItem.sellPrice or 0
+            s.expectedEV = (s.expectedEV or 0) + castEV
+            s.npcValue = (s.npcValue or 0) + castNPC
             self.activeDEItem = nil
+        end
+        if Core.RecordHistoryDECast then
+            Core:RecordHistoryDECast(castEV, castNPC)
         end
         self:CollectDELootDelta()
         -- Rescan bags cleanly (if loot isn't blocking; otherwise LOOT_CLOSED / BAG_UPDATE_DELAYED will finish it)

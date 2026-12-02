@@ -13,4 +13,9 @@ Scanner.lua
 Disenchant.lua
 Selling.lua
 Tooltip.lua
-UI.lua
+UI\UI_Core.lua
+UI\UI_Sniper.lua
+UI\UI_Disenchant.lua
+UI\UI_Selling.lua
+UI\UI_Dashboard.lua
+UI\UI_Guide.lua

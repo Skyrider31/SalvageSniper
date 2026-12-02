@@ -270,7 +270,36 @@ function Core:InitDB()
         db.deSession.startedAt = db.deSession.startedAt or time()
     end
 
+    if db.settings.dashboardPeriod ~= "SESSION"
+        and db.settings.dashboardPeriod ~= "7D"
+        and db.settings.dashboardPeriod ~= "14D"
+        and db.settings.dashboardPeriod ~= "30D"
+        and db.settings.dashboardPeriod ~= "ALL" then
+        db.settings.dashboardPeriod = "14D"
+    end
+    if db.settings.dashboardChartMode ~= "CUMUL"
+        and db.settings.dashboardChartMode ~= "DAILY"
+        and db.settings.dashboardChartMode ~= "EV_VS_REAL" then
+        db.settings.dashboardChartMode = "CUMUL"
+    end
+
+    if type(db.history) ~= "table" then
+        db.history = {
+            days = {},
+            sessionPoints = {},
+            seededFromLegacy = false,
+        }
+    else
+        if type(db.history.days) ~= "table" then
+            db.history.days = {}
+        end
+        if type(db.history.sessionPoints) ~= "table" then
+            db.history.sessionPoints = {}
+        end
+    end
+
     self.db = db
+    self:SeedHistoryFromLegacyIfNeeded()
 end
 
 -- ============================================================================
@@ -655,9 +684,15 @@ function Core:RecordPurchase(deal)
         self.db.deSession.boughtCount = (self.db.deSession.boughtCount or 0) + 1
     end
 
+    -- Record into persistent daily + session profit ledger
+    self:RecordHistoryPurchase(deal)
+
     if NS.UI then
         NS.UI:UpdateStatsBadge()
         NS.UI:UpdateDESessionCard()
+        if NS.UI.RefreshDashboard then
+            NS.UI:RefreshDashboard()
+        end
     end
 end
 
@@ -707,6 +742,597 @@ function Core:PrintStatsReport()
         Data:FormatMoney(t.spent),
         Data:FormatMoney(t.profit, true)
     ))
+end
+
+-- ============================================================================
+-- Profit & RNG History Ledger (Daily Buckets + Live Session Curve)
+-- ============================================================================
+local MAX_HISTORY_DAYS = 90
+local MAX_SESSION_POINTS = 100
+
+function Core:GetDateKey(ts)
+    return date("%Y-%m-%d", ts or time())
+end
+
+function Core:GetShortDateLabel(ts)
+    return date("%d/%m", ts or time())
+end
+
+function Core:ComputeMethodProfit(boughtCount, spent, estProfit, deCount, deExpectedEV, deLootNet, deNpcValue)
+    boughtCount = boughtCount or 0
+    spent = spent or 0
+    estProfit = estProfit or 0
+    deCount = deCount or 0
+    deExpectedEV = deExpectedEV or 0
+    deLootNet = deLootNet or 0
+    deNpcValue = deNpcValue or 0
+
+    if boughtCount > 0 or spent > 0 then
+        -- Exact both mid-batch and post-batch:
+        -- estProfit + (deLootNet - deExpectedEV) == deLootNet - spent when all bought items are disenchanted.
+        local luck = (deCount > 0 and deLootNet > 0) and (deLootNet - deExpectedEV) or 0
+        return estProfit + luck
+    elseif deCount > 0 or deLootNet > 0 then
+        -- Pure farm/bag disenchanting with no sniper spend: net gain over vendor price
+        return deLootNet - deNpcValue
+    end
+    return 0
+end
+
+function Core:EnsureHistoryDB()
+    self:EnsureDB()
+    if type(self.db.history) ~= "table" then
+        self.db.history = {
+            days = {},
+            sessionPoints = {},
+            seededFromLegacy = true,
+        }
+    end
+    if type(self.db.history.days) ~= "table" then
+        self.db.history.days = {}
+    end
+    if type(self.db.history.sessionPoints) ~= "table" then
+        self.db.history.sessionPoints = {}
+    end
+    return self.db.history
+end
+
+function Core:GetOrCreateDayHistory(ts)
+    local h = self:EnsureHistoryDB()
+    local nowTs = ts or time()
+    local key = self:GetDateKey(nowTs)
+    local day = h.days[key]
+    if type(day) ~= "table" then
+        day = {
+            dateKey = key,
+            timestamp = nowTs,
+            boughtCount = 0,
+            spent = 0,
+            boughtEV = 0,
+            estProfit = 0,
+            deCount = 0,
+            deExpectedEV = 0,
+            deNpcValue = 0,
+            deLootNet = 0,
+            loot = {},
+            byBracket = {},
+        }
+        h.days[key] = day
+    else
+        day.dateKey = key
+        day.timestamp = day.timestamp or nowTs
+        day.boughtCount = day.boughtCount or 0
+        day.spent = day.spent or 0
+        day.boughtEV = day.boughtEV or 0
+        day.estProfit = day.estProfit or 0
+        day.deCount = day.deCount or 0
+        day.deExpectedEV = day.deExpectedEV or 0
+        day.deNpcValue = day.deNpcValue or 0
+        day.deLootNet = day.deLootNet or 0
+        if type(day.loot) ~= "table" then day.loot = {} end
+        if type(day.byBracket) ~= "table" then day.byBracket = {} end
+    end
+    return day
+end
+
+function Core:PruneOldHistory()
+    local h = self:EnsureHistoryDB()
+    local cutoffKey = self:GetDateKey(time() - (MAX_HISTORY_DAYS * 86400))
+    for k in pairs(h.days) do
+        if type(k) == "string" and k < cutoffKey then
+            h.days[k] = nil
+        end
+    end
+end
+
+function Core:SeedHistoryFromLegacyIfNeeded()
+    local h = self:EnsureHistoryDB()
+    if h.seededFromLegacy then
+        return
+    end
+    h.seededFromLegacy = true
+
+    if next(h.days) ~= nil then
+        return
+    end
+
+    local de = self.db.deSession
+    local st = self.db.stats
+    local hasDE = type(de) == "table" and ((de.disenchanted or 0) > 0 or (de.boughtCount or 0) > 0 or (de.spent or 0) > 0)
+    local hasStats = type(st) == "table" and ((st.count or 0) > 0 or (st.spent or 0) > 0)
+
+    if hasDE then
+        local day = self:GetOrCreateDayHistory(de.startedAt or time())
+        day.boughtCount = de.boughtCount or 0
+        day.spent = de.spent or 0
+        day.deCount = de.disenchanted or 0
+        day.deExpectedEV = de.expectedEV or 0
+        day.deNpcValue = de.npcValue or 0
+        if type(st) == "table" and (st.count or 0) >= day.boughtCount and (st.spent or 0) >= day.spent then
+            day.boughtCount = st.count or day.boughtCount
+            day.spent = st.spent or day.spent
+            day.boughtEV = st.evTotal or 0
+            day.estProfit = st.profit or (day.boughtEV - day.spent)
+        elseif day.deExpectedEV > 0 and day.spent > 0 then
+            day.boughtEV = day.deExpectedEV
+            day.estProfit = day.deExpectedEV - day.spent
+        end
+        local lootNet = 0
+        if type(de.loot) == "table" then
+            for matKey, qty in pairs(de.loot) do
+                if qty and qty > 0 then
+                    day.loot[matKey] = qty
+                    local unitP = Data:GetMaterialPrice(matKey, self.db.prices)
+                        or Data:GetEffectiveMaterialPrice(matKey, self.db.prices)
+                        or 0
+                    lootNet = lootNet + math.floor((unitP * qty * Data.AH_TAX_MULTIPLIER) + 0.5)
+                end
+            end
+        end
+        day.deLootNet = lootNet
+    elseif hasStats then
+        local day = self:GetOrCreateDayHistory(time())
+        day.boughtCount = st.count or 0
+        day.spent = st.spent or 0
+        day.boughtEV = st.evTotal or 0
+        day.estProfit = st.profit or (day.boughtEV - day.spent)
+    end
+end
+
+function Core:AppendSessionHistoryPoint(kind, deltaProfit, deltaEV, deltaReal)
+    local h = self:EnsureHistoryDB()
+    local pts = h.sessionPoints
+    local prev = pts[#pts]
+    local nowTs = time()
+
+    local cumProfit = (prev and prev.cumProfit or 0) + (deltaProfit or 0)
+    local cumEV = (prev and prev.cumEV or 0) + (deltaEV or 0)
+    local cumReal = (prev and prev.cumReal or 0) + (deltaReal or 0)
+    local stepIdx = (prev and prev.stepIdx or 0) + 1
+
+    -- Coalesce rapid-fire events occurring in the exact same second for cleaner curves
+    if prev and prev.ts == nowTs and prev.kind == kind then
+        prev.deltaProfit = (prev.deltaProfit or 0) + (deltaProfit or 0)
+        prev.deltaEV = (prev.deltaEV or 0) + (deltaEV or 0)
+        prev.deltaReal = (prev.deltaReal or 0) + (deltaReal or 0)
+        prev.cumProfit = cumProfit
+        prev.cumEV = cumEV
+        prev.cumReal = cumReal
+        prev.events = (prev.events or 1) + 1
+    else
+        pts[#pts + 1] = {
+            ts = nowTs,
+            kind = kind,
+            stepIdx = stepIdx,
+            events = 1,
+            deltaProfit = deltaProfit or 0,
+            deltaEV = deltaEV or 0,
+            deltaReal = deltaReal or 0,
+            cumProfit = cumProfit,
+            cumEV = cumEV,
+            cumReal = cumReal,
+        }
+        while #pts > MAX_SESSION_POINTS do
+            table.remove(pts, 1)
+        end
+    end
+end
+
+function Core:RecordHistoryPurchase(deal)
+    if not deal then
+        return
+    end
+    local buyout = deal.buyoutPrice or 0
+    local ev = deal.ev or 0
+    local profit = deal.estimatedProfit or (ev - buyout)
+
+    local day = self:GetOrCreateDayHistory(time())
+    day.boughtCount = day.boughtCount + 1
+    day.spent = day.spent + buyout
+    day.boughtEV = day.boughtEV + ev
+    day.estProfit = day.estProfit + profit
+
+    if deal.bracketId then
+        local b = day.byBracket[deal.bracketId]
+        if not b then
+            b = { count = 0, spent = 0, ev = 0, profit = 0 }
+            day.byBracket[deal.bracketId] = b
+        end
+        b.count = b.count + 1
+        b.spent = b.spent + buyout
+        b.ev = b.ev + ev
+        b.profit = b.profit + profit
+    end
+
+    self:AppendSessionHistoryPoint("BUY", profit, ev, 0)
+    self:PruneOldHistory()
+end
+
+function Core:RecordHistoryDECast(evCopper, npcCopper)
+    local ev = evCopper or 0
+    local npc = npcCopper or 0
+    local day = self:GetOrCreateDayHistory(time())
+    day.deCount = day.deCount + 1
+    day.deExpectedEV = day.deExpectedEV + ev
+    day.deNpcValue = day.deNpcValue + npc
+    -- Track pending DE cast EV so next loot delta computes accurate RNG step
+    self.lastHistoryDECastEV = (self.lastHistoryDECastEV or 0) + ev
+    self.lastHistoryDECastNPC = (self.lastHistoryDECastNPC or 0) + npc
+    self:PruneOldHistory()
+end
+
+function Core:RecordHistoryDELoot(gainedDeltas, totalGainedNet)
+    if type(gainedDeltas) ~= "table" then
+        return
+    end
+    local day = self:GetOrCreateDayHistory(time())
+    for matKey, qty in pairs(gainedDeltas) do
+        if qty and qty > 0 then
+            day.loot[matKey] = (day.loot[matKey] or 0) + qty
+        end
+    end
+    local net = totalGainedNet or 0
+    day.deLootNet = day.deLootNet + net
+
+    local castEV = self.lastHistoryDECastEV or 0
+    local castNPC = self.lastHistoryDECastNPC or 0
+    self.lastHistoryDECastEV = 0
+    self.lastHistoryDECastNPC = 0
+
+    local deltaProfit
+    if day.boughtCount > 0 or day.spent > 0 then
+        -- Only add the RNG luck adjustment (lootNet - castEV) so we never double-count sniper estProfit
+        deltaProfit = net - castEV
+    else
+        deltaProfit = net - castNPC
+    end
+    self:AppendSessionHistoryPoint("DE", deltaProfit, castEV, net)
+
+    if NS.UI and NS.UI.RefreshDashboard then
+        NS.UI:RefreshDashboard()
+    end
+end
+
+--- Builds an aggregated snapshot + chronological series for the Dashboard tab.
+--- @param period string "SESSION" | "7D" | "14D" | "30D" | "ALL"
+function Core:GetHistorySummary(period)
+    local h = self:EnsureHistoryDB()
+    period = period or (self.db.settings and self.db.settings.dashboardPeriod) or "14D"
+
+    local out = {
+        period = period,
+        boughtCount = 0,
+        spent = 0,
+        boughtEV = 0,
+        estProfit = 0,
+        deCount = 0,
+        deExpectedEV = 0,
+        deNpcValue = 0,
+        deLootNet = 0,
+        methodProfit = 0,
+        cashflowProfit = 0,
+        roiPct = nil,
+        luckDelta = nil,
+        luckPct = nil,
+        activeDays = 0,
+        series = {},
+        brackets = {},
+        topMats = {},
+    }
+
+    local bracketMap = {}
+    local matMap = {}
+
+    local function AccumulateDay(day)
+        if not day then
+            return
+        end
+        local hasActivity = ((day.boughtCount or 0) > 0) or ((day.deCount or 0) > 0) or ((day.deLootNet or 0) > 0)
+        if hasActivity then
+            out.activeDays = out.activeDays + 1
+        end
+        out.boughtCount = out.boughtCount + (day.boughtCount or 0)
+        out.spent = out.spent + (day.spent or 0)
+        out.boughtEV = out.boughtEV + (day.boughtEV or 0)
+        out.estProfit = out.estProfit + (day.estProfit or 0)
+        out.deCount = out.deCount + (day.deCount or 0)
+        out.deExpectedEV = out.deExpectedEV + (day.deExpectedEV or 0)
+        out.deNpcValue = out.deNpcValue + (day.deNpcValue or 0)
+        out.deLootNet = out.deLootNet + (day.deLootNet or 0)
+
+        if type(day.byBracket) == "table" then
+            for bId, b in pairs(day.byBracket) do
+                local agg = bracketMap[bId]
+                if not agg then
+                    agg = { bracketId = bId, count = 0, spent = 0, ev = 0, profit = 0 }
+                    bracketMap[bId] = agg
+                end
+                agg.count = agg.count + (b.count or 0)
+                agg.spent = agg.spent + (b.spent or 0)
+                agg.ev = agg.ev + (b.ev or 0)
+                agg.profit = agg.profit + (b.profit or 0)
+            end
+        end
+
+        if type(day.loot) == "table" then
+            for matKey, qty in pairs(day.loot) do
+                if qty and qty > 0 then
+                    matMap[matKey] = (matMap[matKey] or 0) + qty
+                end
+            end
+        end
+    end
+
+    if period == "SESSION" then
+        -- Use today's live session stats + active DE session
+        local s = self.sessionStats
+        local de = self.db.deSession
+        local today = h.days[self:GetDateKey(time())]
+
+        out.boughtCount = (de and de.boughtCount and de.boughtCount > 0) and de.boughtCount or (s and s.count or 0)
+        out.spent = (de and de.spent and de.spent > 0) and de.spent or (s and s.spent or 0)
+        out.boughtEV = (s and s.evTotal and s.evTotal > 0) and s.evTotal or (today and today.boughtEV or 0)
+        out.estProfit = (s and s.profit and s.count > 0) and s.profit or (today and today.estProfit or 0)
+        out.deCount = (de and de.disenchanted) or 0
+        out.deExpectedEV = (de and de.expectedEV) or 0
+        out.deNpcValue = (de and de.npcValue) or 0
+        out.activeDays = (out.boughtCount > 0 or out.deCount > 0) and 1 or 0
+
+        if type(de and de.loot) == "table" then
+            local lootNet = 0
+            for matKey, qty in pairs(de.loot) do
+                if qty and qty > 0 then
+                    matMap[matKey] = qty
+                    local unitP = Data:GetMaterialPrice(matKey, self.db.prices)
+                        or Data:GetEffectiveMaterialPrice(matKey, self.db.prices)
+                        or 0
+                    lootNet = lootNet + math.floor((unitP * qty * Data.AH_TAX_MULTIPLIER) + 0.5)
+                end
+            end
+            out.deLootNet = lootNet
+        end
+
+        if s and type(s.byBracket) == "table" and next(s.byBracket) ~= nil then
+            for bId, b in pairs(s.byBracket) do
+                bracketMap[bId] = {
+                    bracketId = bId,
+                    count = b.count or 0,
+                    spent = b.spent or 0,
+                    ev = (b.spent or 0) + (b.profit or 0),
+                    profit = b.profit or 0,
+                }
+            end
+        elseif today and type(today.byBracket) == "table" then
+            for bId, b in pairs(today.byBracket) do
+                bracketMap[bId] = {
+                    bracketId = bId,
+                    count = b.count or 0,
+                    spent = b.spent or 0,
+                    ev = b.ev or 0,
+                    profit = b.profit or 0,
+                }
+            end
+        end
+
+        -- Build intraday series from sessionPoints
+        local pts = h.sessionPoints or {}
+        if #pts > 0 then
+            for idx, pt in ipairs(pts) do
+                out.series[#out.series + 1] = {
+                    label = date("%H:%M", pt.ts or time()),
+                    fullLabel = string.format("#%d (%s)", idx, date("%H:%M:%S", pt.ts or time())),
+                    kind = pt.kind,
+                    profit = pt.deltaProfit or 0,
+                    cumProfit = pt.cumProfit or 0,
+                    ev = pt.deltaEV or 0,
+                    real = pt.deltaReal or 0,
+                    cumEV = pt.cumEV or 0,
+                    cumReal = pt.cumReal or 0,
+                    events = pt.events or 1,
+                }
+            end
+        elseif out.boughtCount > 0 or out.deCount > 0 then
+            local mp = self:ComputeMethodProfit(out.boughtCount, out.spent, out.estProfit, out.deCount, out.deExpectedEV, out.deLootNet, out.deNpcValue)
+            out.series[1] = {
+                label = Tr("Auj.", "Today"),
+                fullLabel = self:GetDateKey(time()),
+                kind = "SUMMARY",
+                profit = mp,
+                cumProfit = mp,
+                ev = out.deExpectedEV > 0 and out.deExpectedEV or out.boughtEV,
+                real = out.deLootNet,
+                cumEV = out.deExpectedEV > 0 and out.deExpectedEV or out.boughtEV,
+                cumReal = out.deLootNet,
+                boughtCount = out.boughtCount,
+                deCount = out.deCount,
+                spent = out.spent,
+            }
+        end
+    else
+        -- Multi-day window ("7D", "14D", "30D", "ALL")
+        local dayKeys = {}
+        if period == "ALL" then
+            for k in pairs(h.days) do
+                dayKeys[#dayKeys + 1] = k
+            end
+            table.sort(dayKeys)
+            -- Cap visual bars to last 30 recorded days while totals still aggregate all days
+            local runningProfit = 0
+            local runningEV = 0
+            local runningReal = 0
+            local startVisual = math.max(1, #dayKeys - 29)
+            for idx, k in ipairs(dayKeys) do
+                local d = h.days[k]
+                AccumulateDay(d)
+                local dp = self:ComputeMethodProfit(d.boughtCount, d.spent, d.estProfit, d.deCount, d.deExpectedEV, d.deLootNet, d.deNpcValue)
+                local dev = (d.deExpectedEV and d.deExpectedEV > 0) and d.deExpectedEV or (d.boughtEV or 0)
+                local dreal = d.deLootNet or 0
+                runningProfit = runningProfit + dp
+                runningEV = runningEV + dev
+                runningReal = runningReal + dreal
+                if idx >= startVisual then
+                    local shortLbl = k:sub(9, 10) .. "/" .. k:sub(6, 7)
+                    out.series[#out.series + 1] = {
+                        label = shortLbl,
+                        fullLabel = k,
+                        profit = dp,
+                        cumProfit = runningProfit,
+                        ev = dev,
+                        real = dreal,
+                        cumEV = runningEV,
+                        cumReal = runningReal,
+                        spent = d.spent or 0,
+                        boughtCount = d.boughtCount or 0,
+                        deCount = d.deCount or 0,
+                        deExpectedEV = d.deExpectedEV or 0,
+                        deLootNet = d.deLootNet or 0,
+                        estProfit = d.estProfit or 0,
+                    }
+                end
+            end
+        else
+            local numDays = (period == "7D" and 7) or (period == "30D" and 30) or 14
+            local nowTs = time()
+            local runningProfit = 0
+            local runningEV = 0
+            local runningReal = 0
+            for offset = numDays - 1, 0, -1 do
+                local ts = nowTs - (offset * 86400)
+                local k = self:GetDateKey(ts)
+                local d = h.days[k]
+                if d then
+                    AccumulateDay(d)
+                end
+                local dp = d and self:ComputeMethodProfit(d.boughtCount, d.spent, d.estProfit, d.deCount, d.deExpectedEV, d.deLootNet, d.deNpcValue) or 0
+                local dev = d and (((d.deExpectedEV or 0) > 0 and d.deExpectedEV) or (d.boughtEV or 0)) or 0
+                local dreal = d and (d.deLootNet or 0) or 0
+                runningProfit = runningProfit + dp
+                runningEV = runningEV + dev
+                runningReal = runningReal + dreal
+                out.series[#out.series + 1] = {
+                    label = self:GetShortDateLabel(ts),
+                    fullLabel = k,
+                    profit = dp,
+                    cumProfit = runningProfit,
+                    ev = dev,
+                    real = dreal,
+                    cumEV = runningEV,
+                    cumReal = runningReal,
+                    spent = d and (d.spent or 0) or 0,
+                    boughtCount = d and (d.boughtCount or 0) or 0,
+                    deCount = d and (d.deCount or 0) or 0,
+                    deExpectedEV = d and (d.deExpectedEV or 0) or 0,
+                    deLootNet = d and (d.deLootNet or 0) or 0,
+                    estProfit = d and (d.estProfit or 0) or 0,
+                }
+            end
+        end
+    end
+
+    out.methodProfit = self:ComputeMethodProfit(
+        out.boughtCount, out.spent, out.estProfit,
+        out.deCount, out.deExpectedEV, out.deLootNet, out.deNpcValue
+    )
+    out.cashflowProfit = out.deLootNet - out.spent
+    if out.spent > 0 then
+        out.roiPct = (out.methodProfit / out.spent) * 100
+    end
+    if out.deExpectedEV > 0 and out.deLootNet > 0 then
+        out.luckDelta = out.deLootNet - out.deExpectedEV
+        out.luckPct = (out.luckDelta / out.deExpectedEV) * 100
+    end
+
+    -- Build sorted bracket profitability array
+    for bId, agg in pairs(bracketMap) do
+        local def = Data.BRACKETS_BY_ID[bId]
+        local marginPct = (agg.ev > 0) and ((agg.profit / agg.ev) * 100) or 0
+        out.brackets[#out.brackets + 1] = {
+            bracketId = bId,
+            label = def and def.label or bId,
+            count = agg.count,
+            spent = agg.spent,
+            ev = agg.ev,
+            profit = agg.profit,
+            marginPct = marginPct,
+        }
+    end
+    table.sort(out.brackets, function(a, b)
+        if a.profit ~= b.profit then
+            return a.profit > b.profit
+        end
+        return a.count > b.count
+    end)
+
+    -- Build sorted top looted materials array valued at live AH prices
+    local totalMatNet = 0
+    for matKey, qty in pairs(matMap) do
+        local mat = Data.MATERIALS_BY_KEY[matKey]
+        if mat and qty > 0 then
+            local unitP = Data:GetMaterialPrice(matKey, self.db.prices)
+                or Data:GetEffectiveMaterialPrice(matKey, self.db.prices)
+                or 0
+            local netVal = math.floor((unitP * qty * Data.AH_TAX_MULTIPLIER) + 0.5)
+            totalMatNet = totalMatNet + netVal
+            local tex = select(5, Data.GetItemInfoInstant(mat.itemID))
+            out.topMats[#out.topMats + 1] = {
+                matKey = matKey,
+                itemID = mat.itemID,
+                name = Data:GetMaterialDisplayName(matKey),
+                texture = tex,
+                qty = qty,
+                unitPrice = unitP,
+                netValue = netVal,
+                sharePct = 0,
+            }
+        end
+    end
+    for _, m in ipairs(out.topMats) do
+        m.sharePct = (totalMatNet > 0) and ((m.netValue / totalMatNet) * 100) or 0
+    end
+    table.sort(out.topMats, function(a, b)
+        if a.netValue ~= b.netValue then
+            return a.netValue > b.netValue
+        end
+        return a.qty > b.qty
+    end)
+
+    return out
+end
+
+function Core:ResetHistory(clearAllDays)
+    local h = self:EnsureHistoryDB()
+    h.sessionPoints = {}
+    self.lastHistoryDECastEV = 0
+    self.lastHistoryDECastNPC = 0
+    if clearAllDays then
+        h.days = {}
+        self:Print(Tr("Historique complet des profits réinitialisé.", "Full profit history reset."))
+    else
+        self:Print(Tr("Courbe de session réinitialisée (l'historique journalier est conservé).", "Session curve reset (daily history preserved)."))
+    end
+    if NS.UI and NS.UI.RefreshDashboard then
+        NS.UI:RefreshDashboard()
+    end
 end
 
 -- ============================================================================
@@ -892,8 +1518,13 @@ function Core:HandleSlashCommand(input)
         else
             self:StartSalvagerTimer(self.SALVAGER_DURATION, Tr("manuel", "manual"))
         end
-    elseif cmd == "stats" then
-        self:PrintStatsReport()
+    elseif cmd == "stats" or cmd == "dashboard" or cmd == "bilan" or cmd == "graph" then
+        if NS.UI then
+            NS.UI:ShowTab("DASHBOARD")
+        end
+        if cmd == "stats" then
+            self:PrintStatsReport()
+        end
     elseif cmd == "resetstats" then
         self:ResetStats(arg == "all" or arg == "total")
     elseif cmd == "resetde" then
@@ -928,6 +1559,7 @@ function Core:HandleSlashCommand(input)
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss lang [fr|en]|r — Changer la langue (Français / English)", "  |cffA3E635/ss lang [fr|en]|r — Switch language (French / English)"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss de|r — Ouvrir directement l'onglet Désenchantement", "  |cffA3E635/ss de|r — Open the Disenchant tab"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss sell|r / |cffA3E635/ss ventes|r — Ouvrir l'onglet Ventes", "  |cffA3E635/ss sell|r — Open the Selling tab"))
+        DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss stats|r / |cffA3E635/ss bilan|r — Ouvrir le tableau de bord & graphique de profits", "  |cffA3E635/ss stats|r / |cffA3E635/ss dashboard|r — Open the Profit & RNG Dashboard tab"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss tooltip [on|off]|r — Infobulles prix HV sur les composants", "  |cffA3E635/ss tooltip [on|off]|r — Toggle AH price tooltips on materials"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss detooltip [on|off]|r — Infobulles EV DE sur les armures vertes", "  |cffA3E635/ss detooltip [on|off]|r — Toggle DE EV tooltips on green armor"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss debug [on|off]|r — Rapport prix & mode debug", "  |cffA3E635/ss debug [on|off]|r — Print price report & toggle debug logs"))

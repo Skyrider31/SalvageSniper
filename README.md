@@ -1,6 +1,6 @@
 # SalvageSniper
 
-**SalvageSniper** is a World of Warcraft Classic Era addon designed for profitable enchanting flips—combining an Auction House sniper with customizable profit margins (0%–80%), *Arcane Salvager* Expected Value calculations, safe scroll-wheel disenchanting, fast material reselling, and an integrated Guide & Tips popup.
+**SalvageSniper** is a World of Warcraft Classic Era addon designed for profitable enchanting flips—combining an Auction House sniper with customizable profit margins (0%–80%), *Arcane Salvager* Expected Value calculations, safe scroll-wheel disenchanting, fast material reselling, a **Profit & RNG Dashboard** with an interactive gold profit graph, and an integrated Guide & Tips popup.
 
 Fully bilingual (**English / French**) with automatic client detection and instant in-game switching.
 
@@ -11,8 +11,20 @@ Fully bilingual (**English / French**) with automatic client detection and insta
 - **Essence Arbitrage (3:1)** — Automatically evaluates Lesser ↔ Greater essence conversions so you always value and sell essences in their most profitable form.
 - **Safe Scroll-Wheel Disenchanting** — Dedicated **Disenchant** tab that queues eligible uncommon items from your bags and lets you disenchant safely using mouse-wheel binding, excluding non-disenchantable slots and protected items.
 - **Quick Selling with Anti-Bait Protection** — Dedicated **Selling** tab to post enchanting materials in one flow with automatic undercut pricing and conservative floor-price checks to guard against suspicious bait listings.
+- **Profit & RNG Dashboard** — Dedicated **Dashboard** tab featuring an interactive gold profit graph (Cumulative Gold curve, Daily Profit bars, and Theoretical EV vs Real Loot comparison), RNG luck meter, per-bracket profitability, and top looted materials across Session / 7d / 14d / 30d / All-Time windows.
 - **Dynamic Tooltips** — Hover over enchanting materials to see cached AH prices, over uncommon armor to view live Disenchant EV, or over the `EV (-5% AH)` column header for quick RNG & batch-size reminders.
 - **Built-in Guide & Tips Popup** — Click the **`?`** button in the title bar (or run `/ss guide`) to open a compact, bilingual reference covering EV/RNG variance, recommended batch sizes, and profit habits.
+
+## Profit & RNG Dashboard
+
+Open the **Dashboard** tab (or type `/ss stats` / `/ss dashboard`, or left-click the purchase badge in the Sniper tab) to track your real flipping performance over time:
+
+- **4 KPI Summary Cards** — Method Profit (Sniper EV + RNG variance, equal to *Net Loot − Spent* once disenchanted), Spend → Net Loot cashflow, **RNG Luck Meter** (`%` and gold delta vs theoretical EV), and Volume & average profit per item.
+- **Interactive Gold Profit Graph** — Hover any column or point for full details, and switch freely between:
+  - **Periods**: `Session` (live intraday curve), `7d`, `14d`, `30d`, or `All` (up to 90 days retained).
+  - **Modes**: `Cumul. Gold` (cumulative profit curve), `Daily` (positive/negative net bars), and `EV vs Real` (side-by-side theoretical EV vs net disenchant loot).
+- **Bottom Analytics Breakdowns** — Per-bracket (`ilvl`) profitability ranking and Top Looted Materials valued at live AH prices (`-5%` AH cut).
+- **Reset Controls** — Click **`Reset`** in the Dashboard toolbar to clear the live session curve (keeps daily history), or **`Shift + Click`** to clear all daily history.
 
 ## Guide & Tips (EV, RNG & Batch Sizes)
 
@@ -47,7 +59,8 @@ Displayed EV is a **statistical average** (75% Dust, 20% Essence, 5% Shard + *Ar
 | `/ss detooltip [on\|off]` | Toggle Disenchant EV tooltips on uncommon armor |
 | `/ss lang [en\|fr]` | Switch addon language between English and French |
 | `/ss minimap` | Show or hide the minimap button |
-| `/ss stats` / `/ss resetstats [all]` | Display or reset session/lifetime statistics |
+| `/ss stats` / `/ss dashboard` / `/ss bilan` | Open the **Dashboard** tab (profit graph & RNG luck); `/ss stats` also prints a chat summary |
+| `/ss resetstats [all]` / `/ss resetde` | Reset Sniper purchase stats or active Disenchant session |
 | `/ss reset` | Reset window and minimap button position |
 | `/ss help` | List all available commands in chat |
 
