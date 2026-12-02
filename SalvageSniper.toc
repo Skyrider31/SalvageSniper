@@ -1,0 +1,15 @@
+## Interface: 11505
+## Title: SalvageSniper
+## Notes: Sniper HV, Desenchantement Arcane Salvager et Ventes rapides
+## Author: Robin
+## Version: @project-version@
+## SavedVariables: SalvageSniperDB
+
+Locale.lua
+Data.lua
+Core.lua
+Scanner.lua
+Disenchant.lua
+Selling.lua
+Tooltip.lua
+UI.lua

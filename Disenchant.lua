@@ -1,0 +1,839 @@
+local addonName, NS = ...
+
+local Tr = NS.Tr
+local Data = NS.Data
+local Core = NS.Core
+
+local Disenchant = {}
+NS.Disenchant = Disenchant
+
+-- ============================================================================
+-- Constants & API Compatibility Wrappers (WoW Forever 12.x + Classic Era)
+-- ============================================================================
+local DISENCHANT_SPELL_ID = 13262
+local WEAPON_CLASS_ID = (Enum and Enum.ItemClass and Enum.ItemClass.Weapon) or 2
+local QUALITY_RARE = (Enum and Enum.ItemQuality and Enum.ItemQuality.Rare) or 3
+
+-- Non-disenchantable equippable/container slots (strictly excluded)
+local EXCLUDED_EQUIP_LOCS = {
+    [""]            = true,
+    INVTYPE_NON_EQUIP = true,
+    INVTYPE_BODY    = true, -- Shirt
+    INVTYPE_TABARD  = true, -- Tabard
+    INVTYPE_BAG     = true, -- Bag
+    INVTYPE_AMMO    = true, -- Ammo
+    INVTYPE_QUIVER  = true, -- Quiver
+}
+
+local function GetContainerNumSlotsCompat(bag)
+    if C_Container and C_Container.GetContainerNumSlots then
+        return C_Container.GetContainerNumSlots(bag) or 0
+    elseif GetContainerNumSlots then
+        return GetContainerNumSlots(bag) or 0
+    end
+    return 0
+end
+
+local function GetContainerItemLinkCompat(bag, slot)
+    if C_Container and C_Container.GetContainerItemLink then
+        return C_Container.GetContainerItemLink(bag, slot)
+    elseif GetContainerItemLink then
+        return GetContainerItemLink(bag, slot)
+    end
+    return nil
+end
+
+local function IsContainerItemLockedCompat(bag, slot)
+    if C_Container and C_Container.GetContainerItemInfo then
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        return info and info.isLocked and true or false
+    elseif GetContainerItemInfo then
+        local _, _, locked = GetContainerItemInfo(bag, slot)
+        return locked and true or false
+    end
+    return false
+end
+
+local function GetContainerItemCountAndIDCompat(bag, slot)
+    if C_Container and C_Container.GetContainerItemInfo then
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        if not info then
+            return 0, nil
+        end
+        return info.stackCount or 1, info.itemID
+    elseif GetContainerItemInfo then
+        local _, count = GetContainerItemInfo(bag, slot)
+        local link = GetContainerItemLink and GetContainerItemLink(bag, slot) or nil
+        if not link then
+            return 0, nil
+        end
+        local itemID = tonumber(link:match("item:(%d+)"))
+        return count or 1, itemID
+    end
+    return 0, nil
+end
+
+--- Retrieves localized Disenchant spell name (FR/EN compatible across 12.x and Classic Era).
+function Disenchant:GetDisenchantSpellName()
+    if C_Spell and C_Spell.GetSpellName then
+        local name = C_Spell.GetSpellName(DISENCHANT_SPELL_ID)
+        if name and name ~= "" then
+            return name
+        end
+    end
+    if C_Spell and C_Spell.GetSpellInfo then
+        local info = C_Spell.GetSpellInfo(DISENCHANT_SPELL_ID)
+        if info and info.name and info.name ~= "" then
+            return info.name
+        end
+    end
+    if GetSpellInfo then
+        local name = GetSpellInfo(DISENCHANT_SPELL_ID)
+        if name and name ~= "" then
+            return name
+        end
+    end
+    return "Disenchant"
+end
+
+-- ============================================================================
+-- State
+-- ============================================================================
+Disenchant.items = {}                 -- Array of disenchantable bag items
+Disenchant.checkedState = {}          -- [bag..":"..slot..":"..itemLink] = boolean
+Disenchant.secureBtn = nil            -- SalvageSniperDisenchantBtn (SecureActionButtonTemplate)
+Disenchant.wheelOwner = nil           -- Dedicated owner frame for ClearOverrideBindings
+Disenchant.wheelBindingsActive = false
+Disenchant.wheelBoundModifier = nil
+Disenchant.pendingWheelClear = false
+Disenchant.pendingTargetUpdate = false
+Disenchant.isCasting = false
+Disenchant.isLooting = false
+Disenchant.sessionDisenchanted = 0
+Disenchant.needsRescanOnCache = false
+Disenchant.lastBagMatCounts = nil     -- Baseline snapshot of enchanting mats in bags for DE loot delta
+Disenchant.deLootWindowUntil = 0      -- Active window after a DE cast to attribute bag mat gains
+Disenchant.activeDEItem = nil         -- Item currently being disenchanted (ev, sellPrice)
+
+-- ============================================================================
+-- Secure Action Button & Override Binding Management
+-- ============================================================================
+function Disenchant:InitSecureButton()
+    if self.secureBtn then
+        return
+    end
+
+    local owner = CreateFrame("Frame", "SalvageSniperDEWheelOwner", UIParent)
+    self.wheelOwner = owner
+
+    -- Secure button for mousewheel disenchanting (1 wheel notch = 1 secure macro click)
+    local btn = CreateFrame("Button", "SalvageSniperDisenchantBtn", UIParent, "SecureActionButtonTemplate")
+    btn:SetSize(1, 1)
+    btn:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", -250, -250)
+    -- Register BOTH Up and Down so ActionButtonUseKeyDown works in either setting
+    btn:RegisterForClicks("LeftButtonUp", "LeftButtonDown")
+    btn:SetAttribute("type", "macro")
+    btn:SetAttribute("macrotext", "")
+    btn:Show()
+    self.secureBtn = btn
+end
+
+--- Builds the exact macrotext to cast Disenchant on a specific (bag, slot).
+function Disenchant:BuildMacroText(bag, slot)
+    if bag == nil or slot == nil then
+        return ""
+    end
+    local spellName = self:GetDisenchantSpellName()
+    return "/cast " .. spellName .. "\n/use " .. tostring(bag) .. " " .. tostring(slot)
+end
+
+--- Returns true while a disenchant cast is active or the loot window is open.
+function Disenchant:IsBusy()
+    if self.isCasting then
+        return true
+    end
+    if UnitCastingInfo and UnitCastingInfo("player") then
+        return true
+    end
+    if self.isLooting or (LootFrame and LootFrame:IsShown()) then
+        return true
+    end
+    return false
+end
+
+--- Returns the first checked bag item eligible for mousewheel disenchanting.
+function Disenchant:GetFirstCheckedItem()
+    for _, item in ipairs(self.items) do
+        if item.checked and not item.isLocked then
+            return item
+        end
+    end
+    -- Fallback if all checked items are currently locked (keep first checked highlighted)
+    for _, item in ipairs(self.items) do
+        if item.checked then
+            return item
+        end
+    end
+    return nil
+end
+
+--- Updates SalvageSniperDisenchantBtn's macrotext to point to the first checked item.
+--- Never mutates secure attributes during combat lockdown or while casting/looting.
+function Disenchant:UpdateSecureTarget()
+    self:InitSecureButton()
+
+    if InCombatLockdown and InCombatLockdown() then
+        self.pendingTargetUpdate = true
+        return
+    end
+
+    -- Spam protection: freeze target while casting or while loot window is open
+    if self:IsBusy() then
+        self.pendingTargetUpdate = true
+        return
+    end
+
+    self.pendingTargetUpdate = false
+    local target = self:GetFirstCheckedItem()
+    if target then
+        local macro = self:BuildMacroText(target.bag, target.slot)
+        self.secureBtn:SetAttribute("type", "macro")
+        self.secureBtn:SetAttribute("macrotext", macro)
+    else
+        self.secureBtn:SetAttribute("macrotext", "")
+    end
+end
+
+--- Returns true if all high-level conditions for Disenchant wheel mode are met.
+function Disenchant:IsWheelModeEligible()
+    if not Core.db or not Core.db.settings or not Core.db.settings.deWheelEnabled then
+        return false
+    end
+    if not (NS.UI and NS.UI.mainFrame and NS.UI.mainFrame:IsShown()) then
+        return false
+    end
+    if NS.UI.activeTab ~= "DISENCHANT" then
+        return false
+    end
+    if InCombatLockdown and InCombatLockdown() then
+        return false
+    end
+    return true
+end
+
+--- Returns true if override bindings should be active right now.
+function Disenchant:ShouldWheelBeBoundNow()
+    if not self:IsWheelModeEligible() then
+        return false
+    end
+    local mod = Core.db.settings.deWheelModifier or "CTRL"
+    if mod == "NONE" then
+        return (MouseIsOver and NS.UI and NS.UI.mainFrame and MouseIsOver(NS.UI.mainFrame)) and true or false
+    end
+    -- "DIRECT" (free wheel anywhere, no key), "CTRL", "SHIFT"
+    return true
+end
+
+--- Strictly clears all Disenchant wheel override bindings.
+function Disenchant:ClearWheelBindings()
+    if InCombatLockdown and InCombatLockdown() then
+        self.pendingWheelClear = true
+        return
+    end
+    self.pendingWheelClear = false
+    if self.wheelOwner and ClearOverrideBindings then
+        ClearOverrideBindings(self.wheelOwner)
+    end
+    local wasActive = self.wheelBindingsActive
+    self.wheelBindingsActive = false
+    self.wheelBoundModifier = nil
+    if wasActive then
+        Core:Debug("Raccourcis DE molette désactivés (ClearOverrideBindings).")
+    end
+    if NS.UI then
+        NS.UI:UpdateDEWheelPassThrough()
+        NS.UI:UpdateDEFooter()
+        NS.UI:RefreshDisenchantList()
+    end
+end
+
+--- Synchronizes SetOverrideBindingClick / ClearOverrideBindings for Disenchant mode.
+function Disenchant:UpdateWheelBindings()
+    self:InitSecureButton()
+    self:UpdateSecureTarget()
+
+    if InCombatLockdown and InCombatLockdown() then
+        if self.wheelBindingsActive then
+            self.pendingWheelClear = true
+        end
+        if NS.UI then
+            NS.UI:UpdateDEFooter()
+        end
+        return
+    end
+
+    if self:ShouldWheelBeBoundNow() then
+        local mod = Core.db.settings.deWheelModifier or "CTRL"
+        if not self.wheelBindingsActive or self.wheelBoundModifier ~= mod then
+            if ClearOverrideBindings then
+                ClearOverrideBindings(self.wheelOwner)
+            end
+            local prefix = ""
+            if mod == "CTRL" then
+                prefix = "CTRL-"
+            elseif mod == "SHIFT" then
+                prefix = "SHIFT-"
+            end
+            if SetOverrideBindingClick then
+                SetOverrideBindingClick(self.wheelOwner, true, prefix .. "MOUSEWHEELUP", "SalvageSniperDisenchantBtn", "LeftButton")
+                SetOverrideBindingClick(self.wheelOwner, true, prefix .. "MOUSEWHEELDOWN", "SalvageSniperDisenchantBtn", "LeftButton")
+                self.wheelBindingsActive = true
+                self.wheelBoundModifier = mod
+                self.pendingWheelClear = false
+                Core:Debug("Raccourcis DE molette activés : " .. prefix .. "MOUSEWHEELUP/DOWN -> SalvageSniperDisenchantBtn")
+            end
+            if NS.UI then
+                NS.UI:UpdateDEWheelPassThrough()
+                NS.UI:UpdateDEFooter()
+                NS.UI:RefreshDisenchantList()
+            end
+        end
+    else
+        if self.wheelBindingsActive or self.pendingWheelClear then
+            self:ClearWheelBindings()
+        elseif NS.UI then
+            NS.UI:UpdateDEWheelPassThrough()
+            NS.UI:UpdateDEFooter()
+        end
+    end
+end
+
+-- ============================================================================
+-- Bag Scanning & EV vs NPC Valuation
+-- ============================================================================
+local function MakeSlotKey(bag, slot, itemLink)
+    return tostring(bag) .. ":" .. tostring(slot) .. ":" .. tostring(itemLink or "")
+end
+
+--- Scans player bags 0..4 for disenchantable items, calculates EV vs NPC sellPrice,
+--- preserves manual checkbox selections, and updates secure target.
+function Disenchant:ScanBags(forceAutoSelection)
+    Core:EnsureDB()
+    self:EnsureSessionDB()
+    if not self.lastBagMatCounts then
+        self.lastBagMatCounts = CountBagMaterials()
+    end
+
+    local includeWeaponsJewelry = Core.db.settings.deIncludeWeaponsJewelry and true or false
+    local includeRares = Core.db.settings.deIncludeRares and true or false
+    local found = {}
+    local activeKeys = {}
+    local hasUncached = false
+
+    local maxBag = NUM_BAG_SLOTS or 4
+    for bag = 0, maxBag do
+        local numSlots = GetContainerNumSlotsCompat(bag)
+        for slot = 1, numSlots do
+            local itemLink = GetContainerItemLinkCompat(bag, slot)
+            if itemLink then
+                local itemName, _, itemRarity, itemLevel, _, _, _, _, itemEquipLoc, itemTexture, sellPrice, classID = Data.GetItemInfo(itemLink)
+
+                if not itemName then
+                    hasUncached = true
+                    local itemID = tonumber(itemLink:match("item:(%d+)"))
+                    if itemID then
+                        Data.RequestLoadItemDataByID(itemID)
+                    end
+                else
+                    local isEquippable = (classID == Data.ARMOR_CLASS_ID or classID == WEAPON_CLASS_ID)
+                        and itemEquipLoc and not EXCLUDED_EQUIP_LOCS[itemEquipLoc]
+
+                    if isEquippable then
+                        local isStandardArmor = (classID == Data.ARMOR_CLASS_ID) and (Data.ALLOWED_EQUIP_LOCS[itemEquipLoc] == true)
+                        local isGreen = (itemRarity == Data.QUALITY_UNCOMMON)
+                        local isRare = (itemRarity == QUALITY_RARE)
+
+                        local passesFilter = false
+                        if isGreen then
+                            if isStandardArmor or includeWeaponsJewelry then
+                                passesFilter = true
+                            end
+                        elseif isRare and includeRares then
+                            if isStandardArmor or includeWeaponsJewelry then
+                                passesFilter = true
+                            end
+                        end
+
+                        if passesFilter then
+                            local bracket = Data:GetBracketForItemLevel(itemLevel)
+                            local ev = nil
+                            if bracket then
+                                ev = Data:CalculateBracketEV(bracket.id, Core.db.prices)
+                            end
+
+                            local npcPrice = sellPrice or 0
+                            local isNpcBetter = (ev ~= nil and ev > 0 and ev < npcPrice)
+                            local defaultChecked = (ev ~= nil and ev > 0 and ev >= npcPrice)
+                            local slotKey = MakeSlotKey(bag, slot, itemLink)
+                            activeKeys[slotKey] = true
+
+                            local isChecked
+                            if forceAutoSelection or self.checkedState[slotKey] == nil then
+                                isChecked = defaultChecked
+                                self.checkedState[slotKey] = isChecked
+                            else
+                                isChecked = self.checkedState[slotKey]
+                            end
+
+                            local diff = (ev or 0) - npcPrice
+                            found[#found + 1] = {
+                                slotKey = slotKey,
+                                bag = bag,
+                                slot = slot,
+                                itemLink = itemLink,
+                                itemName = itemName,
+                                texture = itemTexture,
+                                itemRarity = itemRarity,
+                                itemLevel = itemLevel or 0,
+                                classID = classID,
+                                equipLoc = itemEquipLoc,
+                                isStandardGreenArmor = (isGreen and isStandardArmor),
+                                bracketId = bracket and bracket.id or nil,
+                                bracketLabel = bracket and bracket.label or nil,
+                                sellPrice = npcPrice,
+                                ev = ev,
+                                diff = diff,
+                                isNpcBetter = isNpcBetter,
+                                checked = isChecked,
+                                isLocked = IsContainerItemLockedCompat(bag, slot),
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Prune stale checkedState entries for slots whose items were disenchanted or moved
+    for k in pairs(self.checkedState) do
+        if not activeKeys[k] then
+            self.checkedState[k] = nil
+        end
+    end
+
+    -- Sort: checked items first, then highest net advantage over NPC descending, then bag/slot
+    table.sort(found, function(a, b)
+        if a.checked ~= b.checked then
+            return a.checked
+        end
+        if a.diff ~= b.diff then
+            return a.diff > b.diff
+        end
+        if a.bag ~= b.bag then
+            return a.bag < b.bag
+        end
+        return a.slot < b.slot
+    end)
+
+    self.items = found
+    self.needsRescanOnCache = hasUncached
+
+    self:UpdateSecureTarget()
+
+    if NS.UI then
+        NS.UI:UpdateTabLabels()
+        NS.UI:RefreshDisenchantList()
+    end
+end
+
+--- Toggles selection for a single bag item and updates secure target.
+function Disenchant:ToggleItemChecked(item)
+    if not item then
+        return
+    end
+    item.checked = not item.checked
+    self.checkedState[item.slotKey] = item.checked
+    self:UpdateSecureTarget()
+    if NS.UI then
+        NS.UI:RefreshDisenchantList()
+    end
+end
+
+--- Quick-select actions: "AUTO" (EV >= PNJ), "ALL", "NONE".
+function Disenchant:ApplyQuickSelect(mode)
+    for _, item in ipairs(self.items) do
+        if mode == "ALL" then
+            item.checked = true
+        elseif mode == "NONE" then
+            item.checked = false
+        else
+            -- AUTO: check if EV_DE >= sellPrice
+            item.checked = (item.ev ~= nil and item.ev > 0 and item.ev >= (item.sellPrice or 0))
+        end
+        self.checkedState[item.slotKey] = item.checked
+    end
+
+    table.sort(self.items, function(a, b)
+        if a.checked ~= b.checked then
+            return a.checked
+        end
+        if a.diff ~= b.diff then
+            return a.diff > b.diff
+        end
+        if a.bag ~= b.bag then
+            return a.bag < b.bag
+        end
+        return a.slot < b.slot
+    end)
+
+    self:UpdateSecureTarget()
+    if NS.UI then
+        NS.UI:RefreshDisenchantList()
+    end
+end
+
+--- Computes summary metrics for currently selected bag items.
+--- @return number selectedCount, number totalEV, number totalSellPrice
+function Disenchant:GetSelectionSummary()
+    local count = 0
+    local totalEV = 0
+    local totalSell = 0
+    for _, item in ipairs(self.items) do
+        if item.checked then
+            count = count + 1
+            totalEV = totalEV + (item.ev or 0)
+            totalSell = totalSell + (item.sellPrice or 0)
+        end
+    end
+    return count, totalEV, totalSell
+end
+
+-- ============================================================================
+-- Disenchant Session Tracking (Real Looted Mats + Profit vs Material Spend)
+-- ============================================================================
+local function CountBagMaterials()
+    local counts = {}
+    local maxBag = NUM_BAG_SLOTS or 4
+    for bag = 0, maxBag do
+        local numSlots = GetContainerNumSlotsCompat(bag)
+        for slot = 1, numSlots do
+            local count, itemID = GetContainerItemCountAndIDCompat(bag, slot)
+            if count and count > 0 and itemID then
+                local mat = Data.MATERIALS_BY_ID[itemID]
+                if mat then
+                    counts[mat.key] = (counts[mat.key] or 0) + count
+                end
+            end
+        end
+    end
+    return counts
+end
+
+function Disenchant:EnsureSessionDB()
+    Core:EnsureDB()
+    if type(Core.db.deSession) ~= "table" then
+        Core.db.deSession = {
+            disenchanted = 0,
+            loot = {},
+            expectedEV = 0,
+            npcValue = 0,
+            spent = 0,
+            boughtCount = 0,
+            startedAt = time(),
+        }
+    end
+    self.sessionDisenchanted = Core.db.deSession.disenchanted or 0
+    return Core.db.deSession
+end
+
+--- Detects enchanting materials gained in bags right after a Disenchant cast (catches
+--- auto-loot AND Arcane Salvager bonus procs without relying on fragile chat parsing).
+function Disenchant:CollectDELootDelta()
+    local current = CountBagMaterials()
+    if not self.lastBagMatCounts then
+        self.lastBagMatCounts = current
+        return false
+    end
+
+    local prev = self.lastBagMatCounts
+    self.lastBagMatCounts = current
+
+    local inWindow = (GetTime() <= (self.deLootWindowUntil or 0))
+    local mailOpen = (MailFrame and MailFrame:IsShown()) and true or false
+    local bankOpen = (BankFrame and BankFrame:IsShown()) and true or false
+    if (not inWindow) or mailOpen or bankOpen then
+        return false
+    end
+
+    local deltas = {}
+    for _, mat in ipairs(Data.MATERIALS) do
+        local d = (current[mat.key] or 0) - (prev[mat.key] or 0)
+        if d ~= 0 then
+            deltas[mat.key] = d
+        end
+    end
+
+    -- Exclude manual essence combine/split (3 lesser <-> 1 greater) inside the DE window
+    for _, pair in ipairs(Data.ESSENCE_PAIRS) do
+        local dg = deltas[pair.greaterKey] or 0
+        local dl = deltas[pair.lesserKey] or 0
+        if (dg > 0 and dl < 0) or (dg < 0 and dl > 0) then
+            deltas[pair.greaterKey] = 0
+            deltas[pair.lesserKey] = 0
+        end
+    end
+
+    local s = self:EnsureSessionDB()
+    local gainedAny = false
+    for matKey, d in pairs(deltas) do
+        if d > 0 then
+            s.loot[matKey] = (s.loot[matKey] or 0) + d
+            gainedAny = true
+        end
+    end
+
+    if gainedAny and NS.UI then
+        NS.UI:UpdateDESessionCard()
+        if #self.items == 0 then
+            NS.UI:RefreshDisenchantList()
+        end
+    end
+    return gainedAny
+end
+
+--- Computes full Disenchant session summary valued at live AH prices (-5% AH cut).
+function Disenchant:GetSessionSummary()
+    local s = self:EnsureSessionDB()
+    local totalUnits = 0
+    local totalGross = 0
+    local totalNet = 0
+    local breakdown = {}
+
+    for _, mat in ipairs(Data.MATERIALS) do
+        local qty = s.loot[mat.key] or 0
+        if qty > 0 then
+            local unitPrice = Data:GetMaterialPrice(mat.key, Core.db.prices) or 0
+            local gross = unitPrice * qty
+            local net = math.floor((gross * Data.AH_TAX_MULTIPLIER) + 0.5)
+            totalUnits = totalUnits + qty
+            totalGross = totalGross + gross
+            totalNet = totalNet + net
+            breakdown[#breakdown + 1] = {
+                matKey = mat.key,
+                itemID = mat.itemID,
+                name = Data:GetMaterialDisplayName(mat.key),
+                qty = qty,
+                unitPrice = unitPrice,
+                netValue = net,
+            }
+        end
+    end
+
+    table.sort(breakdown, function(a, b)
+        if a.netValue ~= b.netValue then
+            return a.netValue > b.netValue
+        end
+        return a.qty > b.qty
+    end)
+
+    local spent = s.spent or 0
+    local expectedEV = s.expectedEV or 0
+    local npcValue = s.npcValue or 0
+    local profitVsSpent = totalNet - spent
+    local roiPct = (spent > 0) and ((profitVsSpent / spent) * 100) or nil
+    local luckDelta = (expectedEV > 0 and totalUnits > 0) and (totalNet - expectedEV) or nil
+
+    return {
+        disenchanted = s.disenchanted or 0,
+        boughtCount = s.boughtCount or 0,
+        spent = spent,
+        expectedEV = expectedEV,
+        npcValue = npcValue,
+        totalLootUnits = totalUnits,
+        totalLootGross = totalGross,
+        totalLootNet = totalNet,
+        profitVsSpent = profitVsSpent,
+        roiPct = roiPct,
+        profitVsNpc = totalNet - npcValue,
+        luckDelta = luckDelta,
+        breakdown = breakdown,
+    }
+end
+
+function Disenchant:ResetSession()
+    Core:EnsureDB()
+    Core.db.deSession = {
+        disenchanted = 0,
+        loot = {},
+        expectedEV = 0,
+        npcValue = 0,
+        spent = 0,
+        boughtCount = 0,
+        startedAt = time(),
+    }
+    self.sessionDisenchanted = 0
+    self.activeDEItem = nil
+    self.deLootWindowUntil = 0
+    self.lastBagMatCounts = CountBagMaterials()
+    Core:Print(Tr("Session de désenchantement réinitialisée.", "Disenchant session reset."))
+    if NS.UI then
+        NS.UI:UpdateDEStatus()
+        NS.UI:UpdateDESessionCard()
+        NS.UI:RefreshDisenchantList()
+    end
+end
+
+-- ============================================================================
+-- Game Event Handlers
+-- ============================================================================
+function Disenchant:OnBagUpdateDelayed()
+    self:CollectDELootDelta()
+    -- Refresh bag list whenever bags change (if UI initialized)
+    if NS.UI and NS.UI.isInitialized then
+        self:ScanBags(false)
+    end
+end
+
+function Disenchant:OnSpellcastStart(unit, _, spellID)
+    if unit ~= "player" then
+        return
+    end
+    if spellID == DISENCHANT_SPELL_ID then
+        self.isCasting = true
+        if not self.lastBagMatCounts then
+            self.lastBagMatCounts = CountBagMaterials()
+        end
+        -- Identify the item currently being disenchanted (locked slot first, fallback first checked)
+        self.activeDEItem = nil
+        for _, item in ipairs(self.items) do
+            if IsContainerItemLockedCompat(item.bag, item.slot) then
+                self.activeDEItem = { ev = item.ev or 0, sellPrice = item.sellPrice or 0 }
+                break
+            end
+        end
+        if not self.activeDEItem then
+            local fallback = self:GetFirstCheckedItem()
+            if fallback then
+                self.activeDEItem = { ev = fallback.ev or 0, sellPrice = fallback.sellPrice or 0 }
+            end
+        end
+        if NS.UI then
+            NS.UI:UpdateDEStatus()
+        end
+    end
+end
+
+function Disenchant:OnSpellcastStop(unit, _, spellID)
+    if unit ~= "player" then
+        return
+    end
+    if self.isCasting and (spellID == nil or spellID == DISENCHANT_SPELL_ID) then
+        self.isCasting = false
+        self.activeDEItem = nil
+        if not self:IsBusy() and self.pendingTargetUpdate then
+            self:UpdateSecureTarget()
+        end
+        if NS.UI then
+            NS.UI:UpdateDEStatus()
+            NS.UI:RefreshDisenchantList()
+        end
+    end
+end
+
+function Disenchant:OnSpellcastSucceeded(unit, _, spellID)
+    if unit ~= "player" then
+        return
+    end
+    if spellID == DISENCHANT_SPELL_ID then
+        self.isCasting = false
+        self.deLootWindowUntil = GetTime() + 4.5
+        local s = self:EnsureSessionDB()
+        s.disenchanted = (s.disenchanted or 0) + 1
+        self.sessionDisenchanted = s.disenchanted
+        if self.activeDEItem then
+            s.expectedEV = (s.expectedEV or 0) + (self.activeDEItem.ev or 0)
+            s.npcValue = (s.npcValue or 0) + (self.activeDEItem.sellPrice or 0)
+            self.activeDEItem = nil
+        end
+        self:CollectDELootDelta()
+        -- Rescan bags cleanly (if loot isn't blocking; otherwise LOOT_CLOSED / BAG_UPDATE_DELAYED will finish it)
+        if not self:IsBusy() then
+            self:ScanBags(false)
+        end
+        if NS.UI then
+            NS.UI:UpdateDEStatus()
+            NS.UI:UpdateDESessionCard()
+        end
+    end
+end
+
+function Disenchant:OnLootOpened()
+    self.isLooting = true
+    if NS.UI then
+        NS.UI:UpdateDEStatus()
+    end
+end
+
+function Disenchant:OnLootClosed()
+    self.isLooting = false
+    self:CollectDELootDelta()
+    if not self:IsBusy() then
+        self:ScanBags(false)
+    end
+    if NS.UI then
+        NS.UI:UpdateDEStatus()
+        NS.UI:UpdateDESessionCard()
+    end
+end
+
+function Disenchant:OnEnterCombat()
+    self:ClearWheelBindings()
+    if NS.UI then
+        NS.UI:UpdateDEStatus()
+    end
+end
+
+function Disenchant:OnLeaveCombat()
+    if self.pendingTargetUpdate then
+        self:UpdateSecureTarget()
+    end
+    self:UpdateWheelBindings()
+    if NS.UI then
+        NS.UI:UpdateDEStatus()
+        NS.UI:RefreshDisenchantList()
+    end
+end
+
+function Disenchant:OnModifierStateChanged()
+    if NS.UI and NS.UI.activeTab == "DISENCHANT" then
+        NS.UI:UpdateDEWheelPassThrough()
+    end
+end
+
+function Disenchant:OnItemInfoReceived()
+    if self.needsRescanOnCache and NS.UI and NS.UI.mainFrame and NS.UI.mainFrame:IsShown() then
+        self.needsRescanOnCache = false
+        self:ScanBags(false)
+    end
+end
+
+-- Responsive hover polling for "NONE" (window-hover only) DE wheel mode
+local deHoverTicker = CreateFrame("Frame")
+local deHoverAccum = 0
+
+deHoverTicker:SetScript("OnUpdate", function(_, elapsed)
+    if not (Core.db and Core.db.settings and Core.db.settings.deWheelEnabled
+        and Core.db.settings.deWheelModifier == "NONE") then
+        return
+    end
+    if not (NS.UI and NS.UI.mainFrame and NS.UI.mainFrame:IsShown() and NS.UI.activeTab == "DISENCHANT") then
+        return
+    end
+
+    deHoverAccum = deHoverAccum + elapsed
+    if deHoverAccum < 0.08 then
+        return
+    end
+    deHoverAccum = 0
+    Disenchant:UpdateWheelBindings()
+end)

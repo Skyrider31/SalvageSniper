@@ -1,0 +1,7 @@
+package-as: SalvageSniper
+
+ignore:
+  - .gitignore
+  - .pkgmeta
+  - README.md
+  - release.ps1

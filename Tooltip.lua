@@ -1,0 +1,320 @@
+local addonName, NS = ...
+
+local Tr = NS.Tr
+local TrF = NS.TrF
+local Data = NS.Data
+local Core = NS.Core
+local Selling = NS.Selling
+
+local Tooltip = {}
+NS.Tooltip = Tooltip
+
+-- ============================================================================
+-- Helpers
+-- ============================================================================
+local function FormatCoins(copper)
+    if copper == nil then
+        return "|cff6B7280—|r"
+    end
+    local amount = math.floor(copper + 0.5)
+    if amount <= 0 then
+        return "|cff6B72800c|r"
+    end
+    if GetCoinTextureString then
+        return GetCoinTextureString(amount)
+    end
+    return Data:FormatMoney(amount)
+end
+
+local function FormatAvgQty(val)
+    if not val then
+        return "?"
+    end
+    if val < 0.1 then
+        return string.format("%.2f", val)
+    end
+    return string.format("%.1f", val)
+end
+
+--- Extracts (itemID, itemLink) cleanly across both WoW Forever 12.x and Classic Era.
+local function ExtractItemFromTooltip(tooltip, tooltipData)
+    local itemID = nil
+    local itemLink = nil
+
+    if tooltip and type(tooltip.GetItem) == "function" then
+        local _, link = tooltip:GetItem()
+        if link then
+            itemLink = link
+            local instantID = Data.GetItemInfoInstant(link)
+            if instantID and instantID > 0 then
+                itemID = instantID
+            else
+                local parsed = link:match("item:(%d+)")
+                if parsed then
+                    itemID = tonumber(parsed)
+                end
+            end
+        end
+    end
+
+    if (not itemID) and type(tooltipData) == "table" and type(tooltipData.id) == "number" and tooltipData.id > 0 then
+        itemID = tooltipData.id
+    end
+    if (not itemLink) and type(tooltipData) == "table" and type(tooltipData.hyperlink) == "string" then
+        itemLink = tooltipData.hyperlink
+    end
+
+    return itemID, itemLink
+end
+
+-- ============================================================================
+-- 1. Enchanting Material Selling Tooltip (19 materials)
+-- ============================================================================
+function Tooltip:AddMaterialTooltip(tooltip, mat, itemID)
+    if Core.db and Core.db.enableTooltip == false then
+        return
+    end
+
+    tooltip.ssProcessed = true
+
+    -- Separator + Lime Green Header
+    tooltip:AddLine(" ")
+    tooltip:AddLine(Tr("|cffA3E635SalvageSniper — Estimation de vente|r", "|cffA3E635SalvageSniper — Selling Estimate|r"))
+
+    local prices = Core.db and Core.db.prices
+    local entry = prices and prices[mat.key]
+    local lowestBuyout = Data:GetMaterialPrice(mat.key, prices)
+
+    if not lowestBuyout or lowestBuyout <= 0 then
+        tooltip:AddLine(Tr("Aucun prix HV scanné (ouvre l'HV > MAJ Compos)", "No AH price scanned (open AH > Scan Mats)"), 0.61, 0.64, 0.69)
+        tooltip:Show()
+        return
+    end
+
+    local unitSellPrice = Selling:CalculateUnitSellPrice(lowestBuyout) or lowestBuyout
+    local undercutLabel = Selling:GetUndercutLabel()
+    local netUnit = math.floor((unitSellPrice * Data.AH_TAX_MULTIPLIER) + 0.5)
+
+    tooltip:AddDoubleLine(
+        Tr("Prix HV actuel (min) :", "Current AH min:"),
+        FormatCoins(lowestBuyout),
+        0.78, 0.81, 0.85, 1, 1, 1
+    )
+    tooltip:AddDoubleLine(
+        TrF("Ton prix unitaire (%s) :", "Your unit price (%s):", undercutLabel),
+        FormatCoins(unitSellPrice),
+        0.78, 0.81, 0.85, 1, 1, 1
+    )
+    tooltip:AddDoubleLine(
+        Tr("Gain net / unité (-5% HV) :", "Net / unit (-5% AH):"),
+        FormatCoins(netUnit),
+        0.78, 0.81, 0.85, 1, 1, 1
+    )
+
+    -- Bag stock summary
+    local totalInBags = Selling:GetBagCountForItemID(itemID)
+    if totalInBags > 0 then
+        local totalNet = math.floor((unitSellPrice * totalInBags * Data.AH_TAX_MULTIPLIER) + 0.5)
+        tooltip:AddDoubleLine(
+            TrF("|cffA3E635Tout vendre (x%d) :|r", "|cffA3E635Sell all (x%d):|r", totalInBags),
+            "|cffA3E635" .. FormatCoins(totalNet) .. Tr(" nets|r", " net|r"),
+            0.64, 0.90, 0.21, 0.64, 0.90, 0.21
+        )
+    else
+        tooltip:AddLine(Tr("En sacs : 0", "In bags: 0"), 0.55, 0.58, 0.64)
+    end
+
+    -- Essence arbitrage reminder
+    local pair = Data.ESSENCE_PAIR_BY_GREATER_KEY[mat.key] or Data.ESSENCE_PAIR_BY_LESSER_KEY[mat.key]
+    if pair then
+        local arb = Data:CalculateEssenceArbitrage(pair, prices)
+        if arb and (arb.action == "SPLIT" or arb.action == "COMBINE") and arb.netGain and arb.netGain > 0 then
+            tooltip:AddLine(TrF(
+                "|cffF59E0BArbitrage conseillé :|r |cffA3E635%s (+%s nets/Sup)|r",
+                "|cffF59E0BRecommended arbitrage:|r |cffA3E635%s (+%s net/Greater)|r",
+                arb.recommendation,
+                FormatCoins(arb.netGain)
+            ), 1, 1, 1, true)
+        end
+    end
+
+    -- Scan freshness
+    local updatedAt = (type(entry) == "table" and entry.updatedAt) or (Core.db and Core.db.lastMaterialsScan)
+    tooltip:AddLine(Tr("Prix HV : ", "AH Prices: ") .. Data:FormatTimestamp(updatedAt), 0.50, 0.53, 0.59)
+
+    tooltip:Show()
+end
+
+-- ============================================================================
+-- 2. Uncommon Green Armor Disenchanting Tooltip (Arcane Salvager EV)
+-- ============================================================================
+function Tooltip:AddDisenchantTooltip(tooltip, itemLink, itemID)
+    if Core.db and Core.db.enableDETooltip == false then
+        return
+    end
+
+    local lookup = itemLink or itemID
+    if not lookup then
+        return
+    end
+
+    local isValidArmor, itemLevel, bracket = Data:ValidateArmorItem(lookup)
+    if not isValidArmor or not bracket then
+        return
+    end
+
+    local _, _, _, _, _, _, _, _, _, _, sellPrice = Data.GetItemInfo(lookup)
+    sellPrice = sellPrice or 0
+
+    tooltip.ssProcessed = true
+
+    -- Separator + Lime Green Header
+    tooltip:AddLine(" ")
+    tooltip:AddLine(Tr("|cffA3E635SalvageSniper — Désenchantement (Arcane Salvager)|r", "|cffA3E635SalvageSniper — Disenchant (Arcane Salvager)|r"))
+
+    local evNet, maxBuyout = Core:GetBracketMetrics(bracket.id)
+    if not evNet or evNet <= 0 then
+        tooltip:AddLine(Tr("Prix HV manquants (ouvre l'HV > MAJ Compos)", "Missing AH prices (open AH > Scan Mats)"), 0.61, 0.64, 0.69)
+        tooltip:Show()
+        return
+    end
+
+    -- Drop probabilities & average quantities (+50% Arcane Salvager)
+    for _, comp in ipairs(bracket.components) do
+        local displayKey = comp.displayKey or comp.key
+        local matName = Data:GetMaterialDisplayName(displayKey)
+        local prob = comp.prob or 0
+        local avg = comp.displayAvg or comp.coeff
+        local unitEffPrice = Data:GetEffectiveMaterialPrice(comp.key, Core.db and Core.db.prices)
+        local contribNet = unitEffPrice and math.floor((unitEffPrice * comp.coeff * Data.AH_TAX_MULTIPLIER) + 0.5) or nil
+
+        tooltip:AddDoubleLine(
+            TrF("  %d%% %s |cff9CA3AF(moy. %s)|r", "  %d%% %s |cff9CA3AF(avg. %s)|r", prob, matName, FormatAvgQty(avg)),
+            contribNet and ("|cff9CA3AF" .. FormatCoins(contribNet) .. "|r") or "|cff6B7280—|r",
+            0.88, 0.90, 0.93, 0.8, 0.8, 0.8
+        )
+    end
+
+    -- Net EV, Sniper Max Buyout & NPC Sell Price
+    tooltip:AddDoubleLine(
+        Tr("EV nette DE (-5% HV) :", "Net DE EV (-5% AH):"),
+        "|cffD9F99D" .. FormatCoins(evNet) .. "|r",
+        0.78, 0.81, 0.85, 1, 1, 1
+    )
+    if maxBuyout and maxBuyout > 0 then
+        tooltip:AddDoubleLine(
+            TrF("Achat max Sniper (-%d%%) :", "Sniper max buyout (-%d%%):", Core:GetGlobalMargin()),
+            FormatCoins(maxBuyout),
+            0.78, 0.81, 0.85, 1, 1, 1
+        )
+    end
+    if sellPrice > 0 then
+        tooltip:AddDoubleLine(
+            Tr("Prix marchand PNJ :", "Vendor sell price:"),
+            FormatCoins(sellPrice),
+            0.78, 0.81, 0.85, 1, 1, 1
+        )
+    end
+
+    -- Clear DE vs NPC Recommendation
+    if evNet >= sellPrice then
+        local gainVsNpc = evNet - sellPrice
+        if sellPrice > 0 then
+            tooltip:AddLine(
+                Tr("|cffA3E635Recommandation : Désenchanter (+", "|cffA3E635Recommendation: Disenchant (+") .. FormatCoins(gainVsNpc) .. Tr(" vs PNJ)|r", " vs Vendor)|r"),
+                0.64, 0.90, 0.21
+            )
+        else
+            tooltip:AddLine(
+                Tr("|cffA3E635Recommandation : Désenchanter|r", "|cffA3E635Recommendation: Disenchant|r"),
+                0.64, 0.90, 0.21
+            )
+        end
+    else
+        local gainVsDE = sellPrice - evNet
+        tooltip:AddLine(
+            Tr("|cffFB923CRecommandation : Vendre au PNJ (+", "|cffFB923CRecommendation: Sell to Vendor (+") .. FormatCoins(gainVsDE) .. " vs DE)|r",
+            0.98, 0.57, 0.24
+        )
+    end
+
+    -- Multi-copy bag total when player holds > 1 copy in bags
+    local bagCount = Data.GetItemCount(lookup)
+    if bagCount > 1 then
+        tooltip:AddLine(TrF(
+            "En sacs (x%d) : EV totale %s  |  PNJ %s",
+            "In bags (x%d): Total EV %s  |  Vendor %s",
+            bagCount,
+            FormatCoins(evNet * bagCount),
+            FormatCoins(sellPrice * bagCount)
+        ), 0.72, 0.76, 0.82)
+    end
+
+    tooltip:Show()
+end
+
+-- ============================================================================
+-- Main Tooltip Dispatcher
+-- ============================================================================
+function Tooltip:OnTooltipSetItem(tooltip, tooltipData)
+    if not tooltip or tooltip.ssProcessed or tooltip.ssSuppressHook then
+        return
+    end
+
+    local itemID, itemLink = ExtractItemFromTooltip(tooltip, tooltipData)
+    if not itemID and not itemLink then
+        return
+    end
+
+    -- Route 1: One of the 19 tracked enchanting materials
+    local mat = itemID and Data.MATERIALS_BY_ID[itemID] or nil
+    if mat then
+        self:AddMaterialTooltip(tooltip, mat, itemID)
+        return
+    end
+
+    -- Route 2: Eligible Uncommon (Green) standard armor for Disenchanting
+    self:AddDisenchantTooltip(tooltip, itemLink, itemID)
+end
+
+-- ============================================================================
+-- Hook Installation (Dual Engine: WoW Forever 12.x + Classic Era)
+-- ============================================================================
+local function ResetTooltipFlag(self)
+    self.ssProcessed = false
+end
+
+local function HookClearScripts(tt)
+    if not tt or not tt.HasScript then
+        return
+    end
+    if tt:HasScript("OnTooltipCleared") then
+        tt:HookScript("OnTooltipCleared", ResetTooltipFlag)
+    end
+    if tt:HasScript("OnHide") then
+        tt:HookScript("OnHide", ResetTooltipFlag)
+    end
+end
+
+HookClearScripts(GameTooltip)
+HookClearScripts(ItemRefTooltip)
+
+if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item then
+    -- Modern WoW 10.0.2+ / WoW Forever 12.x
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
+        if tooltip == GameTooltip or tooltip == ItemRefTooltip then
+            Tooltip:OnTooltipSetItem(tooltip, data)
+        end
+    end)
+else
+    -- Legacy Classic Era (1.15.x)
+    local function HookLegacySetItem(tt)
+        if tt and tt.HasScript and tt:HasScript("OnTooltipSetItem") then
+            tt:HookScript("OnTooltipSetItem", function(self)
+                Tooltip:OnTooltipSetItem(self, nil)
+            end)
+        end
+    end
+    HookLegacySetItem(GameTooltip)
+    HookLegacySetItem(ItemRefTooltip)
+end
