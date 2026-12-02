@@ -88,7 +88,7 @@ function Core:InitDB()
         db.brackets = {}
     end
 
-    -- Global margin (5%..80%, step 5%, default 20%)
+    -- Global margin (0%..80%, step 5%, default 20%)
     if type(db.globalMargin) ~= "number" then
         db.globalMargin = Data.GLOBAL_MARGIN_DEFAULT
     else
@@ -900,6 +900,10 @@ function Core:HandleSlashCommand(input)
         if NS.Disenchant then
             NS.Disenchant:ResetSession()
         end
+    elseif cmd == "guide" or cmd == "tips" or cmd == "astuces" then
+        if NS.UI then
+            NS.UI:ToggleHintFrame()
+        end
     elseif cmd == "minimap" or cmd == "map" then
         self.db.minimap.hide = not (self.db.minimap.hide and true or false)
         if NS.UI then
@@ -919,6 +923,7 @@ function Core:HandleSlashCommand(input)
     elseif cmd == "help" then
         self:Print(Tr("Commandes disponibles :", "Available commands:"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss|r — Ouvrir/fermer la fenêtre SalvageSniper", "  |cffA3E635/ss|r — Toggle SalvageSniper window"))
+        DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss guide|r / |cffA3E635/ss tips|r — Ouvrir/fermer le guide & astuces (EV, RNG, lots)", "  |cffA3E635/ss guide|r / |cffA3E635/ss tips|r — Toggle the Guide & Tips popup (EV, RNG, batches)"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss minimap|r — Afficher/masquer l'icône autour de la minicarte", "  |cffA3E635/ss minimap|r — Show/hide the minimap button"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss lang [fr|en]|r — Changer la langue (Français / English)", "  |cffA3E635/ss lang [fr|en]|r — Switch language (French / English)"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss de|r — Ouvrir directement l'onglet Désenchantement", "  |cffA3E635/ss de|r — Open the Disenchant tab"))

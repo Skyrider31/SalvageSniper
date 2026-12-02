@@ -48,7 +48,7 @@ end
 -- Constants
 -- ============================================================================
 Data.AH_TAX_MULTIPLIER = 0.95
-Data.GLOBAL_MARGIN_MIN = 5
+Data.GLOBAL_MARGIN_MIN = 0
 Data.GLOBAL_MARGIN_MAX = 80
 Data.GLOBAL_MARGIN_STEP = 5
 Data.GLOBAL_MARGIN_DEFAULT = 20
