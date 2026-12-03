@@ -22,6 +22,9 @@ local MAX_MAT_PAGES_EMPTY  = 8     -- Max pages to scan per material if bid-only
 local PAGE_STEP_DELAY      = 0.20  -- Small breathing delay between queries
 local CYCLE_RESTART_DELAY  = 4.00  -- Visible countdown (seconds) before starting next loop pass
 local MAX_BROWSE_RESULTS   = 1500  -- Safety cap for modern browse pagination
+local AUTO_SCAN_DELAY      = 0.45  -- Brief delay on AH open so owned-auctions query settles first
+local AUTO_SCAN_COOLDOWN_MODERN = 15   -- Anti-bounce cooldown (sec) on Modern AH (1 fast query)
+local AUTO_SCAN_COOLDOWN_LEGACY = 300  -- Cooldown (sec) on Legacy Classic AH (multi-query scan)
 
 Scanner.mode = "IDLE"              -- "IDLE", "MATERIALS", "SNIPER", "PAUSED", "FOCUS"
 Scanner.statusText = Tr("Prêt — Ouvrez l'Hôtel des Ventes", "Ready — Open the Auction House")
@@ -32,6 +35,7 @@ Scanner.querySentAt = 0
 Scanner.pendingQuery = nil
 Scanner.nextQueryTime = 0
 Scanner.currentQuerySeq = 0
+Scanner.pendingAutoMatScanAt = 0
 
 -- Pass / Cycle telemetry for clear UI feedback (start, progress, end, nothing found)
 Scanner.cycleCount = 0
@@ -365,11 +369,24 @@ end
 -- ============================================================================
 function Scanner:OnAuctionHouseShow()
     self:InitWheelBuyButton()
-    self:SetStatus(Tr("Prêt — Connecté à l'Hôtel des Ventes", "Ready — Connected to Auction House"), "", 0)
+    self.pendingAutoMatScanAt = 0
+
+    local autoEnabled = Core.db and Core.db.settings and Core.db.settings.autoScanMatsOnAH
+    local lastScan = (Core.db and Core.db.lastMaterialsScan) or 0
+    local cooldown = Core.useModernAH and AUTO_SCAN_COOLDOWN_MODERN or AUTO_SCAN_COOLDOWN_LEGACY
+    local shouldAutoScan = autoEnabled and self.mode == "IDLE" and (lastScan == 0 or (time() - lastScan) >= cooldown)
+
+    if shouldAutoScan then
+        self.pendingAutoMatScanAt = GetTime() + AUTO_SCAN_DELAY
+        self:SetStatus(Tr("HV ouvert — MAJ auto des composants...", "AH open — Auto-scanning materials..."), "", 0)
+    else
+        self:SetStatus(Tr("Prêt — Connecté à l'Hôtel des Ventes", "Ready — Connected to Auction House"), "", 0)
+    end
     self:NotifyStateChanged()
 end
 
 function Scanner:OnAuctionHouseClosed()
+    self.pendingAutoMatScanAt = 0
     self.pendingQuery = nil
     self.awaitingResponse = false
     self.pendingReparse = false
@@ -392,6 +409,7 @@ function Scanner:OnAuctionHouseClosed()
 end
 
 function Scanner:StopAll(reason)
+    self.pendingAutoMatScanAt = 0
     self.pendingQuery = nil
     self.awaitingResponse = false
     self.pendingReparse = false
@@ -651,6 +669,9 @@ function Scanner:FinalizeModernMaterialScan()
         NS.UI:RefreshEssenceHintBox()
         NS.UI:UpdateTimestamp()
         NS.UI:UpdateDESessionCard()
+        if NS.UI.RefreshDashboard then
+            NS.UI:RefreshDashboard()
+        end
     end
     if NS.Selling then
         NS.Selling:ScanBags()
@@ -1253,6 +1274,10 @@ function Scanner:QueueNextLegacyMaterialStep()
             NS.UI:RefreshConfigPanel()
             NS.UI:RefreshEssenceHintBox()
             NS.UI:UpdateTimestamp()
+            NS.UI:UpdateDESessionCard()
+            if NS.UI.RefreshDashboard then
+                NS.UI:RefreshDashboard()
+            end
         end
         if NS.Selling then
             NS.Selling:ScanBags()
@@ -1680,6 +1705,7 @@ end
 -- ============================================================================
 function Scanner:StartMaterialScan()
     Core:EnsureDB()
+    self.pendingAutoMatScanAt = 0
     if not Core:IsAHOpen() then
         Core:Print(Tr("|cffEF4444Ouvrez l'Hôtel des Ventes avant de scanner les composants.|r", "|cffEF4444Open the Auction House before scanning materials.|r"))
         self:SetStatus(Tr("Erreur : ouvrez l'HV d'abord", "Error: open the AH first"))
@@ -1698,6 +1724,7 @@ end
 
 function Scanner:StartSniper()
     Core:EnsureDB()
+    self.pendingAutoMatScanAt = 0
     if not Core:IsAHOpen() then
         Core:Print(Tr("|cffEF4444Ouvrez l'Hôtel des Ventes avant de lancer le Sniper.|r", "|cffEF4444Open the Auction House before starting the Sniper.|r"))
         self:SetStatus(Tr("Erreur : ouvrez l'HV d'abord", "Error: open the AH first"))
@@ -2071,6 +2098,15 @@ ticker:SetScript("OnUpdate", function(_, elapsed)
     end
 
     local now = GetTime()
+
+    -- -1. Deferred automatic material price refresh right after AH opens
+    if Scanner.pendingAutoMatScanAt and Scanner.pendingAutoMatScanAt > 0 and now >= Scanner.pendingAutoMatScanAt then
+        Scanner.pendingAutoMatScanAt = 0
+        if Scanner.mode == "IDLE" and Core.db and Core.db.settings and Core.db.settings.autoScanMatsOnAH then
+            Scanner:StartMaterialScan()
+        end
+        return
+    end
 
     -- 0. Visible countdown between loop passes
     if Scanner.mode == "SNIPER" and Scanner.waitingNextCycleUntil > 0 then

@@ -102,6 +102,25 @@ function UI:BuildActionBar(parent)
         GameTooltip:Hide()
     end)
 
+    -- Toggle pill: Auto-Scan materials on AH open
+    local autoScanBtn = self:BindText(CreateFlatButton(bar, 88, 28, "Auto MAJ"), "Auto MAJ", "Auto Scan")
+    autoScanBtn:SetPoint("LEFT", tsFrame, "RIGHT", 6, 0)
+    autoScanBtn.onEnterTooltip = function(self)
+        local active = Core.db and Core.db.settings and Core.db.settings.autoScanMatsOnAH
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+        GameTooltip:SetText(Tr("MAJ auto à l'ouverture de l'HV", "Auto-Scan on AH Open"), 0.64, 0.90, 0.21)
+        GameTooltip:AddLine(Tr("Met automatiquement à jour le prix de tous les composants (poussières, essences, éclats) dès que vous ouvrez l'Hôtel des Ventes.", "Automatically refreshes all material prices (dusts, essences, shards) whenever you open the Auction House."), 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(active and Tr("|cffA3E635Activé|r — Cliquez pour désactiver", "|cffA3E635Enabled|r — Click to disable") or Tr("|cff9CA3AFDésactivé|r — Cliquez pour activer", "|cff9CA3AFDisabled|r — Click to enable"), 0.85, 0.85, 0.85)
+        GameTooltip:Show()
+    end
+    autoScanBtn:SetScript("OnClick", function()
+        Core:EnsureDB()
+        Core.db.settings.autoScanMatsOnAH = not Core.db.settings.autoScanMatsOnAH
+        UI:UpdateControls()
+    end)
+    self.autoScanBtn = autoScanBtn
+
     -- Button: Start / Stop Sniper
     local sniperBtn = CreateFlatButton(bar, 156, 28, "Start Sniper")
     sniperBtn:SetPoint("TOPRIGHT", 0, 0)

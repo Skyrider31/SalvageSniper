@@ -1163,6 +1163,15 @@ function UI:UpdateControls()
         end
     end
 
+    -- Auto-Scan materials on AH open pill
+    if self.autoScanBtn then
+        if Core.db.settings.autoScanMatsOnAH then
+            self.autoScanBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+        else
+            self.autoScanBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
+        end
+    end
+
     -- Mousewheel buy checkbox & 3-way modifier selector
     if self.wheelCheck then
         self.wheelCheck:SetChecked(Core.db.settings.wheelBuyEnabled)

@@ -197,6 +197,9 @@ function Core:InitDB()
     if db.settings.loopScan == nil then
         db.settings.loopScan = true
     end
+    if db.settings.autoScanMatsOnAH == nil then
+        db.settings.autoScanMatsOnAH = true
+    end
     if db.settings.debugMode == nil then
         db.settings.debugMode = false
     end
@@ -1717,6 +1720,19 @@ function Core:HandleSlashCommand(input)
         local stateStr = self.db.settings.debugMode and Tr("|cffA3E635ACTIVÉ|r", "|cffA3E635ENABLED|r") or Tr("|cffEF4444DÉSACTIVÉ|r", "|cffEF4444DISABLED|r")
         self:Print(Tr("Mode debug verbeux : ", "Verbose debug mode: ") .. stateStr)
         self:PrintDebugReport()
+    elseif cmd == "autoscan" or cmd == "automaj" then
+        if arg == "on" then
+            self.db.settings.autoScanMatsOnAH = true
+        elseif arg == "off" then
+            self.db.settings.autoScanMatsOnAH = false
+        else
+            self.db.settings.autoScanMatsOnAH = not self.db.settings.autoScanMatsOnAH
+        end
+        local stateStr = self.db.settings.autoScanMatsOnAH and Tr("|cffA3E635ACTIVÉE|r", "|cffA3E635ENABLED|r") or Tr("|cffEF4444DÉSACTIVÉE|r", "|cffEF4444DISABLED|r")
+        self:Print(Tr("MAJ auto des composants à l'ouverture de l'HV : ", "Auto-scan materials on AH open: ") .. stateStr)
+        if NS.UI then
+            NS.UI:UpdateControls()
+        end
     elseif cmd == "scan" or cmd == "compos" or cmd == "mats" then
         if NS.Scanner then
             NS.Scanner:StartMaterialScan()
@@ -1784,6 +1800,7 @@ function Core:HandleSlashCommand(input)
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss timer [reset]|r — Lancer (15:00) ou arrêter le minuteur Salvateur", "  |cffA3E635/ss timer [reset]|r — Start (15:00) or stop the Salvager timer"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss stats|r / |cffA3E635/ss resetstats [all]|r / |cffA3E635/ss resetde|r — Statistiques", "  |cffA3E635/ss stats|r / |cffA3E635/ss resetstats [all]|r / |cffA3E635/ss resetde|r — Stats & DE session"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss scan|r / |cffA3E635/ss start|r / |cffA3E635/ss stop|r — Scanner ou sniper l'HV", "  |cffA3E635/ss scan|r / |cffA3E635/ss start|r / |cffA3E635/ss stop|r — Scan mats or run sniper"))
+        DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss autoscan [on|off]|r — MAJ auto des prix composants à l'ouverture de l'HV", "  |cffA3E635/ss autoscan [on|off]|r — Auto-scan material prices on AH open"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss reset|r — Réinitialiser la position de la fenêtre", "  |cffA3E635/ss reset|r — Reset window position"))
     else
         self:Print(Tr("Commande inconnue. Tapez |cffA3E635/ss help|r pour la liste des commandes.", "Unknown command. Type |cffA3E635/ss help|r for available commands."))
