@@ -122,21 +122,23 @@ local SELL_ROW_HEIGHT = 34
 local FONT_TITLE = "SalvageSniperFontTitle" -- 14px (titles & total gold)
 local FONT_TEXT  = "SalvageSniperFontText"  -- 12px (rows, buttons, tabs)
 local FONT_SUB   = "SalvageSniperFontSub"   -- 11px (headers, muted sub-lines)
+local FONT_HUD   = "SalvageSniperFontHUD"   -- 18px OUTLINE (floating Salvager timer)
 
 local function InitScaledFonts()
-    local function MakeFont(name, baseObj, size)
+    local function MakeFont(name, baseObj, size, forcedFlags)
         local f = _G[name] or (CreateFont and CreateFont(name))
         if f and baseObj and f.CopyFontObject then
             f:CopyFontObject(baseObj)
             local path, _, flags = f:GetFont()
             if path and f.SetFont then
-                f:SetFont(path, size, flags or "")
+                f:SetFont(path, size, forcedFlags or flags or "")
             end
         end
     end
     MakeFont(FONT_TITLE, GameFontNormal, 14)
     MakeFont(FONT_TEXT, GameFontHighlightSmall, 12)
     MakeFont(FONT_SUB, GameFontDisableSmall, 11)
+    MakeFont(FONT_HUD, GameFontNormal, 18, "OUTLINE")
 end
 
 InitScaledFonts()
@@ -433,6 +435,7 @@ function UI:Initialize()
     end
 
     self:BuildMinimapButton()
+    self:BuildSalvagerHUD()
     self:BuildHintFrame()
 
     -- Sync initial state from SavedVariables
@@ -663,6 +666,259 @@ function UI:BuildMinimapButton()
     self.minimapBtn = btn
     self:UpdateMinimapButtonPosition()
     self:UpdateMinimapButtonVisibility()
+end
+
+-- ============================================================================
+-- Floating Top-of-Screen Arcane Salvager Timer HUD (Large Draggable Icon)
+-- ============================================================================
+local function ResolveSalvagerIconTexture()
+    local itemID = Core.SALVAGER_ITEM_ID
+    if itemID then
+        if C_Item and type(C_Item.GetItemIconByID) == "function" then
+            local ok, tex = pcall(C_Item.GetItemIconByID, itemID)
+            if ok and tex and tex ~= 0 then
+                return tex
+            end
+        end
+        if type(GetItemIcon) == "function" then
+            local tex = GetItemIcon(itemID)
+            if tex and tex ~= 0 then
+                return tex
+            end
+        end
+        if Data and Data.GetItemInfoInstant then
+            local tex = select(5, Data.GetItemInfoInstant(itemID))
+            if tex and tex ~= 0 then
+                return tex
+            end
+        end
+    end
+    if C_Spell and type(C_Spell.GetSpellTexture) == "function" then
+        local ok, tex = pcall(C_Spell.GetSpellTexture, 1263056)
+        if ok and tex and tex ~= 0 then
+            return tex
+        end
+    end
+    return "Interface\\Icons\\INV_Enchant_Disenchant"
+end
+
+function UI:UpdateSalvagerHUDPosition()
+    if not self.salvagerHUD then
+        return
+    end
+    self.salvagerHUD:ClearAllPoints()
+    local pos = Core.db and Core.db.salvagerHUD
+    if pos and pos.point then
+        self.salvagerHUD:SetPoint(pos.point, UIParent, pos.relativePoint or pos.point, pos.x or 0, pos.y or -64)
+    else
+        self.salvagerHUD:SetPoint("TOP", UIParent, "TOP", 0, -64)
+    end
+end
+
+function UI:RefreshSalvagerHUDIcon()
+    if not self.salvagerHUD or not self.salvagerHUD.icon then
+        return
+    end
+    self.salvagerHUD.icon:SetTexture(ResolveSalvagerIconTexture())
+end
+
+function UI:BuildSalvagerHUD()
+    if self.salvagerHUD then
+        return
+    end
+
+    local hud = CreateFrame("Button", "SalvageSniperSalvagerHUD", UIParent, BACKDROP_TEMPLATE)
+    hud:SetSize(78, 102)
+    hud:SetFrameStrata("MEDIUM")
+    hud:SetFrameLevel(20)
+    hud:SetClampedToScreen(true)
+    hud:SetMovable(true)
+    hud:EnableMouse(true)
+    hud:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    hud:RegisterForDrag("LeftButton")
+    ApplyDarkBackdrop(hud, COLORS.bg, COLORS.accent)
+
+    -- Outer colored accent glow border (inner 1px frame around icon)
+    local iconFrame = CreateFrame("Frame", nil, hud, BACKDROP_TEMPLATE)
+    iconFrame:SetSize(66, 66)
+    iconFrame:SetPoint("TOP", hud, "TOP", 0, -6)
+    ApplyDarkBackdrop(iconFrame, { 0, 0, 0, 1 }, COLORS.accent)
+    hud.iconFrame = iconFrame
+
+    local icon = iconFrame:CreateTexture(nil, "ARTWORK")
+    icon:SetPoint("TOPLEFT", 1, -1)
+    icon:SetPoint("BOTTOMRIGHT", -1, 1)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    icon:SetTexture(ResolveSalvagerIconTexture())
+    hud.icon = icon
+
+    -- Optional radial cooldown sweep over the 64x64 icon
+    local okCD, cd = pcall(CreateFrame, "Cooldown", nil, iconFrame, "CooldownFrameTemplate")
+    if okCD and cd then
+        cd:SetAllPoints(icon)
+        pcall(cd.SetDrawEdge, cd, true)
+        pcall(cd.SetDrawSwipe, cd, true)
+        pcall(cd.SetReverse, cd, true)
+        pcall(cd.SetHideCountdownNumbers, cd, true)
+        hud.cooldown = cd
+    end
+
+    -- Thin 4px progress bar right beneath the icon
+    local barBg = hud:CreateTexture(nil, "BACKGROUND")
+    barBg:SetSize(66, 4)
+    barBg:SetPoint("TOP", iconFrame, "BOTTOM", 0, -3)
+    barBg:SetColorTexture(0.05, 0.06, 0.07, 0.95)
+    hud.barBg = barBg
+
+    local barFill = hud:CreateTexture(nil, "ARTWORK")
+    barFill:SetSize(66, 4)
+    barFill:SetPoint("LEFT", barBg, "LEFT", 0, 0)
+    barFill:SetColorTexture(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+    hud.barFill = barFill
+
+    -- Large bold outline countdown timer ("14:59")
+    local timeText = hud:CreateFontString(nil, "OVERLAY", FONT_HUD)
+    timeText:SetPoint("BOTTOM", hud, "BOTTOM", 0, 4)
+    timeText:SetJustifyH("CENTER")
+    timeText:SetText("15:00")
+    timeText:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+    hud.timeText = timeText
+
+    -- Subtle alpha pulse during the final 30 seconds
+    hud.pulsePhase = 0
+    hud.isUrgent = false
+    hud:SetScript("OnUpdate", function(self, elapsed)
+        if not self.isUrgent then
+            if self:GetAlpha() < 0.99 then
+                self:SetAlpha(1)
+            end
+            return
+        end
+        self.pulsePhase = self.pulsePhase + (elapsed * 5.0)
+        local a = 0.72 + (0.28 * ((math.sin(self.pulsePhase) + 1) * 0.5))
+        self:SetAlpha(a)
+    end)
+
+    hud:SetScript("OnDragStart", function(self)
+        self.wasDragged = true
+        self:StartMoving()
+    end)
+    hud:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local point, _, relativePoint, x, y = self:GetPoint()
+        if Core.db then
+            Core.db.salvagerHUD = {
+                point = point or "TOP",
+                relativePoint = relativePoint or point or "TOP",
+                x = math.floor((x or 0) + 0.5),
+                y = math.floor((y or -64) + 0.5),
+            }
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.05, function() self.wasDragged = false end)
+        else
+            self.wasDragged = false
+        end
+    end)
+
+    hud:SetScript("OnClick", function(self, button)
+        if self.wasDragged then
+            self.wasDragged = false
+            return
+        end
+        if button == "RightButton" then
+            Core:ClearSalvagerTimer()
+        elseif IsShiftKeyDown and IsShiftKeyDown() then
+            Core:StartSalvagerTimer(Core.SALVAGER_DURATION, Tr("manuel", "manual"))
+        else
+            UI:ShowTab("DISENCHANT")
+        end
+    end)
+
+    hud:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText(Tr("Salvateur arcanique", "Arcane Salvager"), 0.64, 0.90, 0.21)
+        local rem = Core:GetSalvagerRemaining()
+        if rem > 0 then
+            local m = math.floor(rem / 60)
+            local s = math.floor(rem % 60)
+            GameTooltip:AddDoubleLine(Tr("Temps restant :", "Time remaining:"), string.format("%02d:%02d", m, s), 0.85, 0.85, 0.85, 0.64, 0.90, 0.21)
+        end
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(Tr("|cffA3E635Clic gauche|r : Ouvrir l'onglet Désenchantement", "|cffA3E635Left-click|r: Open Disenchant tab"), 0.85, 0.87, 0.90)
+        GameTooltip:AddLine(Tr("|cffA3E635Shift + Clic gauche|r : Relancer 15:00", "|cffA3E635Shift + Left-click|r: Restart 15:00"), 0.85, 0.87, 0.90)
+        GameTooltip:AddLine(Tr("|cffEF4444Clic droit|r : Arrêter et masquer", "|cffEF4444Right-click|r: Stop & hide"), 0.85, 0.87, 0.90)
+        GameTooltip:AddLine(Tr("|cff9CA3AFGlisser|r : Déplacer n'importe où (/ss hud pour désactiver)", "|cff9CA3AFDrag|r: Move anywhere (/ss hud to toggle)"), 0.65, 0.68, 0.73)
+        GameTooltip:Show()
+    end)
+    hud:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+
+    hud:Hide()
+    self.salvagerHUD = hud
+    self:UpdateSalvagerHUDPosition()
+    -- Request item data in background in case Salvager item icon is not cached yet
+    if Core.SALVAGER_ITEM_ID and Data and Data.RequestLoadItemDataByID then
+        Data.RequestLoadItemDataByID(Core.SALVAGER_ITEM_ID)
+    end
+end
+
+function UI:UpdateSalvagerHUD()
+    if not self.salvagerHUD then
+        return
+    end
+    local hud = self.salvagerHUD
+    local hudEnabled = (not Core.db) or (not Core.db.settings) or (Core.db.settings.salvagerHudEnabled ~= false)
+    local rem = Core:GetSalvagerRemaining()
+
+    if (not hudEnabled) or rem <= 0 then
+        hud.isUrgent = false
+        hud.lastCooldownExp = nil
+        hud:SetAlpha(1)
+        hud:Hide()
+        return
+    end
+
+    local m = math.floor(rem / 60)
+    local s = math.floor(rem % 60)
+    hud.timeText:SetText(string.format("%02d:%02d", m, s))
+
+    local color
+    if rem <= 30 then
+        color = COLORS.danger
+        hud.isUrgent = true
+    elseif rem <= 120 then
+        color = COLORS.amber
+        hud.isUrgent = false
+    else
+        color = COLORS.accent
+        hud.isUrgent = false
+    end
+
+    hud.timeText:SetTextColor(color[1], color[2], color[3], 1)
+    hud.barFill:SetColorTexture(color[1], color[2], color[3], 1)
+    hud:SetBackdropBorderColor(color[1], color[2], color[3], 0.95)
+    if hud.iconFrame then
+        hud.iconFrame:SetBackdropBorderColor(color[1], color[2], color[3], 0.95)
+    end
+
+    local totalDur = Core.SALVAGER_DURATION or 900
+    local frac = math.max(0.02, math.min(1, rem / totalDur))
+    hud.barFill:SetWidth(math.max(2, math.floor((66 * frac) + 0.5)))
+
+    -- Sync radial cooldown sweep whenever expiration timestamp changes
+    local expAt = Core.charDB and Core.charDB.salvagerExpiresAt or 0
+    if hud.cooldown and expAt > 0 and hud.lastCooldownExp ~= expAt then
+        hud.lastCooldownExp = expAt
+        local startTime = GetTime() - math.max(0, totalDur - rem)
+        pcall(hud.cooldown.SetCooldown, hud.cooldown, startTime, totalDur)
+    end
+
+    if not hud:IsShown() then
+        self:RefreshSalvagerHUDIcon()
+        hud:Show()
+    end
 end
 
 -- ============================================================================
@@ -1014,25 +1270,25 @@ end
 -- Dynamic Controls, Timestamp, Status & AH Attachment
 -- ============================================================================
 function UI:UpdateSalvagerTimer()
-    if not self.salvagerTimerBtn then
-        return
-    end
     local rem = Core:GetSalvagerRemaining()
-    if rem > 0 then
-        local m = math.floor(rem / 60)
-        local s = math.floor(rem % 60)
-        self.salvagerTimerBtn.label:SetText(TrF("Salvateur %02d:%02d", "Salvager %02d:%02d", m, s))
-        if rem <= 30 then
-            self.salvagerTimerBtn:SetStyle(COLORS.dangerFill, COLORS.dangerFill, COLORS.danger, COLORS.danger, COLORS.danger)
-        elseif rem <= 120 then
-            self.salvagerTimerBtn:SetStyle(COLORS.amberFill, COLORS.amberFill, COLORS.amber, COLORS.amber, COLORS.amber)
+    if self.salvagerTimerBtn then
+        if rem > 0 then
+            local m = math.floor(rem / 60)
+            local s = math.floor(rem % 60)
+            self.salvagerTimerBtn.label:SetText(TrF("Salvateur %02d:%02d", "Salvager %02d:%02d", m, s))
+            if rem <= 30 then
+                self.salvagerTimerBtn:SetStyle(COLORS.dangerFill, COLORS.dangerFill, COLORS.danger, COLORS.danger, COLORS.danger)
+            elseif rem <= 120 then
+                self.salvagerTimerBtn:SetStyle(COLORS.amberFill, COLORS.amberFill, COLORS.amber, COLORS.amber, COLORS.amber)
+            else
+                self.salvagerTimerBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+            end
         else
-            self.salvagerTimerBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+            self.salvagerTimerBtn.label:SetText(Tr("Salvateur --:--", "Salvager --:--"))
+            self.salvagerTimerBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.dim)
         end
-    else
-        self.salvagerTimerBtn.label:SetText(Tr("Salvateur --:--", "Salvager --:--"))
-        self.salvagerTimerBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.dim)
     end
+    self:UpdateSalvagerHUD()
     self:UpdateMinimapBadge()
 end
 

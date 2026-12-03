@@ -7,7 +7,7 @@ Fully bilingual (**English / French**) with automatic client detection and insta
 ## Key Features
 
 - **Auction House Sniper & Auto Material Pricing** — Automatically refreshes enchanting material prices (dusts, essences, shards) whenever you open the Auction House (toggleable via `Auto Scan` or `/ss autoscan`), scans uncommon armor across configurable item-level brackets, and flags profitable buyouts. Adjust your target profit margin on the fly (**0%–80%**) with the **mouse scroll wheel** or `+/-` buttons.
-- **Arcane Salvager EV Engine** — Computes accurate disenchant Expected Value (EV) tailored for *Arcane Salvager* disenchanting (after 5% AH tax), complete with an automatic 15-minute Salvager buff timer.
+- **Arcane Salvager EV Engine & Floating Timer HUD** — Computes accurate disenchant Expected Value (EV) tailored for *Arcane Salvager* disenchanting (after 5% AH tax), and automatically displays a **large draggable 15-minute icon & countdown HUD** at the top of your screen whenever your Salvager is active (lime → amber → pulsing red in the last 30s).
 - **Essence Arbitrage (3:1)** — Automatically evaluates Lesser ↔ Greater essence conversions so you always value and sell essences in their most profitable form.
 - **Safe Scroll-Wheel Disenchanting** — Dedicated **Disenchant** tab that queues eligible uncommon items from your bags and lets you disenchant safely using mouse-wheel binding, excluding non-disenchantable slots and protected items.
 - **Quick Selling with Anti-Bait Protection** — Dedicated **Selling** tab to post enchanting materials in one flow with automatic undercut pricing and conservative floor-price checks to guard against suspicious bait listings.
@@ -57,6 +57,7 @@ Displayed EV is a **statistical average** (75% Dust, 20% Essence, 5% Shard + *Ar
 | `/ss scan` / `/ss start` / `/ss stop` | Scan material prices, start, or stop the AH sniper |
 | `/ss autoscan [on\|off]` | Toggle automatic material price refresh whenever the AH opens |
 | `/ss timer [reset]` | Start (15:00) or stop the *Arcane Salvager* timer |
+| `/ss hud [on\|off]` | Show or hide the large floating *Arcane Salvager* timer HUD at the top of the screen |
 | `/ss tooltip [on\|off]` | Toggle AH price tooltips on enchanting materials |
 | `/ss detooltip [on\|off]` | Toggle Disenchant EV tooltips on uncommon armor |
 | `/ss lang [en\|fr]` | Switch addon language between English and French |

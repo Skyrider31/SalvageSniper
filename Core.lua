@@ -200,6 +200,9 @@ function Core:InitDB()
     if db.settings.autoScanMatsOnAH == nil then
         db.settings.autoScanMatsOnAH = true
     end
+    if db.settings.salvagerHudEnabled == nil then
+        db.settings.salvagerHudEnabled = true
+    end
     if db.settings.debugMode == nil then
         db.settings.debugMode = false
     end
@@ -265,6 +268,15 @@ function Core:InitDB()
             relativePoint = "CENTER",
             x = 0,
             y = 40,
+        }
+    end
+
+    if type(db.salvagerHUD) ~= "table" then
+        db.salvagerHUD = {
+            point = "TOP",
+            relativePoint = "TOP",
+            x = 0,
+            y = -64,
         }
     end
 
@@ -1752,6 +1764,19 @@ function Core:HandleSlashCommand(input)
         else
             self:StartSalvagerTimer(self.SALVAGER_DURATION, Tr("manuel", "manual"))
         end
+    elseif cmd == "hud" or cmd == "salvagerhud" then
+        if arg == "on" then
+            self.db.settings.salvagerHudEnabled = true
+        elseif arg == "off" then
+            self.db.settings.salvagerHudEnabled = false
+        else
+            self.db.settings.salvagerHudEnabled = not self.db.settings.salvagerHudEnabled
+        end
+        local stateStr = self.db.settings.salvagerHudEnabled and Tr("|cffA3E635AFFICHÉ|r", "|cffA3E635SHOWN|r") or Tr("|cffEF4444MASQUÉ|r", "|cffEF4444HIDDEN|r")
+        self:Print(Tr("Icône flottante Salvateur (haut d'écran) : ", "Floating Arcane Salvager HUD icon: ") .. stateStr)
+        if NS.UI then
+            NS.UI:UpdateSalvagerTimer()
+        end
     elseif cmd == "stats" or cmd == "dashboard" or cmd == "bilan" or cmd == "graph" then
         if NS.UI then
             NS.UI:ShowTab("DASHBOARD")
@@ -1778,13 +1803,15 @@ function Core:HandleSlashCommand(input)
         self:Print(Tr("Icône minicarte : ", "Minimap icon: ") .. stateStr)
     elseif cmd == "reset" then
         self.db.ui = { point = "CENTER", relativePoint = "CENTER", x = 0, y = 40 }
+        self.db.salvagerHUD = { point = "TOP", relativePoint = "TOP", x = 0, y = -64 }
         self.db.minimap = { hide = false, angle = 225 }
         if NS.UI then
             NS.UI:ResetPosition()
+            NS.UI:UpdateSalvagerHUDPosition()
             NS.UI:UpdateMinimapButtonPosition()
             NS.UI:UpdateMinimapButtonVisibility()
         end
-        self:Print(Tr("Position de la fenêtre réinitialisée.", "Window position reset."))
+        self:Print(Tr("Position des fenêtres réinitialisée.", "Window & HUD positions reset."))
     elseif cmd == "help" then
         self:Print(Tr("Commandes disponibles :", "Available commands:"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss|r — Ouvrir/fermer la fenêtre SalvageSniper", "  |cffA3E635/ss|r — Toggle SalvageSniper window"))
@@ -1798,6 +1825,7 @@ function Core:HandleSlashCommand(input)
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss detooltip [on|off]|r — Infobulles EV DE sur les armures vertes", "  |cffA3E635/ss detooltip [on|off]|r — Toggle DE EV tooltips on green armor"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss debug [on|off]|r — Rapport prix & mode debug", "  |cffA3E635/ss debug [on|off]|r — Print price report & toggle debug logs"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss timer [reset]|r — Lancer (15:00) ou arrêter le minuteur Salvateur", "  |cffA3E635/ss timer [reset]|r — Start (15:00) or stop the Salvager timer"))
+        DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss hud [on|off]|r — Afficher/masquer le gros icône minuteur Salvateur en haut de l'écran", "  |cffA3E635/ss hud [on|off]|r — Show/hide the large Arcane Salvager HUD icon at the top of the screen"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss stats|r / |cffA3E635/ss resetstats [all]|r / |cffA3E635/ss resetde|r — Statistiques", "  |cffA3E635/ss stats|r / |cffA3E635/ss resetstats [all]|r / |cffA3E635/ss resetde|r — Stats & DE session"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss scan|r / |cffA3E635/ss start|r / |cffA3E635/ss stop|r — Scanner ou sniper l'HV", "  |cffA3E635/ss scan|r / |cffA3E635/ss start|r / |cffA3E635/ss stop|r — Scan mats or run sniper"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss autoscan [on|off]|r — MAJ auto des prix composants à l'ouverture de l'HV", "  |cffA3E635/ss autoscan [on|off]|r — Auto-scan material prices on AH open"))
@@ -2026,6 +2054,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
             NS.Disenchant:OnModifierStateChanged(arg1, arg2)
         end
     elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
+        if arg1 == Core.SALVAGER_ITEM_ID and NS.UI and NS.UI.RefreshSalvagerHUDIcon then
+            NS.UI:RefreshSalvagerHUDIcon()
+        end
         if NS.Scanner then
             NS.Scanner:OnItemInfoReceived(arg1, arg2)
         end
