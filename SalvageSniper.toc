@@ -2,7 +2,7 @@
 ## Title: SalvageSniper
 ## Notes: Sniper HV, Désenchantement Arcane Salvager et Ventes rapides (FR/EN)
 ## Notes-enUS: AH Sniper, Arcane Salvager Disenchanting Helper & Fast Selling (EN/FR)
-## IconTexture: Interface\Icons\INV_Enchant_Disenchant
+## IconTexture: Interface\AddOns\SalvageSniper\Media\Logo
 ## Author: Robin
 ## Version: @project-version@
 ## X-Curse-Project-ID: 1846390

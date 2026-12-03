@@ -562,12 +562,12 @@ function UI:BuildMinimapButton()
     bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
     bg:SetVertexColor(0.08, 0.09, 0.10, 0.95)
 
-    -- Disenchant icon cleanly centered inside the minimap ring
+    -- Custom SalvageSniper cel-shaded emblem centered inside the minimap ring
     local icon = btn:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(18, 18)
+    icon:SetSize(20, 20)
     icon:SetPoint("CENTER", 0, 0)
-    icon:SetTexture("Interface\\Icons\\INV_Enchant_Disenchant")
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    icon:SetTexture("Interface\\AddOns\\SalvageSniper\\Media\\Logo")
+    icon:SetTexCoord(0.03, 0.97, 0.03, 0.97)
     if btn.CreateMaskTexture and icon.AddMaskTexture then
         local mask = btn:CreateMaskTexture()
         mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
