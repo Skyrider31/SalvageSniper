@@ -643,10 +643,14 @@ function Scanner:FinalizeModernMaterialScan()
     end
     for scannedID, scannedPrice in pairs(self.modernMatFound) do
         if scannedPrice and scannedPrice > 0 then
+            local prev = Core.db.marketPrices[scannedID]
             Core.db.marketPrices[scannedID] = {
                 price = math.floor(scannedPrice + 0.5),
                 totalQty = (self.modernMatTotalQty and self.modernMatTotalQty[scannedID]) or 0,
                 updatedAt = now,
+                -- Preserve previous tiers briefly for smooth UI while Selling refreshes undercut depth
+                tiers = prev and prev.tiers or nil,
+                tiersUpdatedAt = 0,
             }
         end
     end
@@ -1337,18 +1341,33 @@ function Scanner:HandleLegacyMaterialListUpdate()
     local numBatch, totalAuctions = GetNumAuctionItems("list")
     numBatch = numBatch or 0
     totalAuctions = totalAuctions or 0
+    if self.matPage == 0 then
+        self.matTierMap = {}
+        self.matTotalQty = 0
+    end
+    local playerName = UnitName and UnitName("player") or ""
 
     for i = 1, numBatch do
-        local _, _, count, _, _, _, _, _, _, buyoutPrice, _, _, _, _, _, _, itemId = GetAuctionItemInfo("list", i)
+        local _, _, count, _, _, _, _, _, _, buyoutPrice, _, _, _, owner, _, _, itemId = GetAuctionItemInfo("list", i)
         local itemLink = GetAuctionItemLink("list", i)
         local resolvedID = ExtractAuctionItemID(itemId, itemLink)
 
         if resolvedID == mat.itemID and buyoutPrice and buyoutPrice > 0 and count and count > 0 then
-            local unitPrice = buyoutPrice / count
+            local unitPrice = math.floor((buyoutPrice / count) + 0.5)
             if not self.matMinUnit or unitPrice < self.matMinUnit then
                 self.matMinUnit = unitPrice
             end
             self.matFoundBuyout = true
+            self.matTotalQty = (self.matTotalQty or 0) + count
+            local t = self.matTierMap[unitPrice]
+            if not t then
+                t = { price = unitPrice, qty = 0, ownerQty = 0 }
+                self.matTierMap[unitPrice] = t
+            end
+            t.qty = t.qty + count
+            if owner and owner ~= "" and playerName ~= "" and owner == playerName then
+                t.ownerQty = t.ownerQty + count
+            end
         end
     end
 
@@ -1368,6 +1387,24 @@ function Scanner:HandleLegacyMaterialListUpdate()
             price = math.floor(self.matMinUnit + 0.5),
             updatedAt = now,
             available = true,
+        }
+        if type(Core.db.marketPrices) ~= "table" then
+            Core.db.marketPrices = {}
+        end
+        local tiers = {}
+        for _, t in pairs(self.matTierMap or {}) do
+            tiers[#tiers + 1] = t
+        end
+        table.sort(tiers, function(a, b) return a.price < b.price end)
+        while #tiers > 30 do
+            table.remove(tiers)
+        end
+        Core.db.marketPrices[mat.itemID] = {
+            price = math.floor(self.matMinUnit + 0.5),
+            totalQty = self.matTotalQty or 0,
+            updatedAt = now,
+            tiers = tiers,
+            tiersUpdatedAt = now,
         }
     else
         local existing = Core.db.prices[mat.key]

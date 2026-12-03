@@ -98,6 +98,10 @@ Selling.ownedStats = {
 Selling.checkedState = {}          -- [matKey] = boolean
 Selling.manualOverrides = {}       -- [matKey] = true if user manually approved a suspicious line
 Selling.stackOverrides = {}        -- [matKey] = "MAX" | "5" | "1" | nil (nil = follow global)
+Selling.depthQueue = {}            -- Distinct itemIDs queued for undercut volume depth lookup
+Selling.depthInFlightItemID = nil
+Selling.depthSentAt = 0
+Selling.depthCheckedAt = {}        -- [itemID] = time() of last depth check
 Selling.pendingUntil = {}          -- [itemID] = GetTime() + cooldown to prevent double-post on rapid scroll
 Selling.pendingCancelIDs = {}      -- [auctionID or legacyKey] = GetTime() + cooldown to prevent double-cancel
 Selling.arbitrageTips = {}         -- Array of actionable essence conversion tips for items in bags
@@ -839,6 +843,9 @@ end
 local function GetMarketDataForOwned(itemID, matKey)
     local marketLow = nil
     local marketQty = 0
+    local tiers = nil
+    local tiersUpdatedAt = 0
+    local marketUpdatedAt = 0
     if matKey and Core.db and Core.db.prices then
         marketLow = Data:GetMaterialPrice(matKey, Core.db.prices)
     end
@@ -848,8 +855,297 @@ local function GetMarketDataForOwned(itemID, matKey)
             marketLow = mp.price
         end
         marketQty = mp.totalQty or 0
+        tiers = type(mp.tiers) == "table" and mp.tiers or nil
+        tiersUpdatedAt = mp.tiersUpdatedAt or 0
+        marketUpdatedAt = mp.updatedAt or 0
     end
-    return marketLow, marketQty
+    return marketLow, marketQty, tiers, tiersUpdatedAt, marketUpdatedAt
+end
+
+--- Computes how many competitor units are listed strictly below myUnitPrice (undercutting),
+--- plus total gold cost to buy out those undercuts and competitor units at the exact same price.
+local function ComputeUndercutDepth(tiers, myUnitPrice)
+    if type(tiers) ~= "table" or #tiers == 0 or not myUnitPrice or myUnitPrice <= 0 then
+        return nil, nil, nil, nil
+    end
+    local aheadQty = 0
+    local aheadCost = 0
+    local samePriceOtherQty = 0
+    local minPrice = nil
+    for _, t in ipairs(tiers) do
+        local p = t and t.price or 0
+        local q = t and t.qty or 0
+        local oq = t and t.ownerQty or 0
+        if p > 0 and q > 0 then
+            if not minPrice or p < minPrice then
+                minPrice = p
+            end
+            local otherQty = math.max(0, q - oq)
+            if p < myUnitPrice then
+                aheadQty = aheadQty + otherQty
+                aheadCost = aheadCost + (otherQty * p)
+            elseif p == myUnitPrice then
+                samePriceOtherQty = samePriceOtherQty + otherQty
+            end
+        end
+    end
+    return aheadQty, aheadCost, samePriceOtherQty, minPrice
+end
+
+function Selling:IsDepthPendingForItem(itemID)
+    if not itemID then
+        return false
+    end
+    if self.depthInFlightItemID == itemID then
+        return true
+    end
+    for _, qID in ipairs(self.depthQueue) do
+        if qID == itemID then
+            return true
+        end
+    end
+    return false
+end
+
+function Selling:QueueUndercutDepthScan(force)
+    if not Core.useModernAH or not Core:IsAHOpen() or not C_AuctionHouse
+        or type(C_AuctionHouse.SendSearchQuery) ~= "function"
+        or type(C_AuctionHouse.MakeItemKey) ~= "function" then
+        return
+    end
+    Core:EnsureDB()
+
+    local now = time()
+    local queued = {}
+    if self.depthInFlightItemID then
+        queued[self.depthInFlightItemID] = true
+    end
+    for _, id in ipairs(self.depthQueue) do
+        queued[id] = true
+    end
+
+    local addedAny = false
+    for _, o in ipairs(self.ownedListings) do
+        if not o.isSold and o.isUndercut and o.itemID and not queued[o.itemID] then
+            local mp = Core.db.marketPrices and Core.db.marketPrices[o.itemID]
+            local tiersTs = mp and (mp.tiersUpdatedAt or 0) or 0
+            local marketTs = mp and (mp.updatedAt or 0) or 0
+            local lastTry = self.depthCheckedAt[o.itemID] or 0
+            local needsFresh = force or (tiersTs == 0) or (tiersTs < marketTs)
+            if needsFresh and (force or (now - lastTry) >= 12) then
+                queued[o.itemID] = true
+                self.depthQueue[#self.depthQueue + 1] = o.itemID
+                addedAny = true
+            end
+        end
+    end
+
+    if addedAny and NS.UI then
+        NS.UI:RefreshSellingList()
+    end
+end
+
+function Selling:ApplyDepthTiersForItem(itemID, tiers, minPrice, totalQty)
+    if not itemID or type(tiers) ~= "table" then
+        return
+    end
+    Core:EnsureDB()
+    local now = time()
+    if type(Core.db.marketPrices) ~= "table" then
+        Core.db.marketPrices = {}
+    end
+    local prev = Core.db.marketPrices[itemID]
+    local resolvedMin = (minPrice and minPrice > 0) and math.floor(minPrice + 0.5) or (prev and prev.price or nil)
+    local resolvedTotal = (totalQty and totalQty > 0) and totalQty or (prev and prev.totalQty or 0)
+
+    Core.db.marketPrices[itemID] = {
+        price = resolvedMin,
+        totalQty = resolvedTotal,
+        updatedAt = now,
+        tiers = tiers,
+        tiersUpdatedAt = now,
+    }
+    self.depthCheckedAt[itemID] = now
+
+    -- Keep enchanting material cache aligned if this item is one of the 20 tracked materials
+    local mat = Data.MATERIALS_BY_ID[itemID]
+    if mat and resolvedMin and resolvedMin > 0 then
+        Core.db.prices[mat.key] = {
+            price = resolvedMin,
+            updatedAt = now,
+            available = true,
+        }
+    end
+
+    local wasInFlight = (self.depthInFlightItemID == itemID)
+    if wasInFlight then
+        self.depthInFlightItemID = nil
+        self.depthSentAt = 0
+    end
+
+    -- Re-evaluate owned listings if player has any active auction for this item
+    local hasOwned = false
+    for _, o in ipairs(self.ownedListings) do
+        if not o.isSold and o.itemID == itemID then
+            hasOwned = true
+            break
+        end
+    end
+    if hasOwned or wasInFlight then
+        self:RefreshOwnedMarketStatus(true)
+    end
+end
+
+function Selling:CountOwnedUnitsAtPrice(itemID, unitPrice)
+    local sum = 0
+    for _, o in ipairs(self.ownedListings) do
+        if not o.isSold and o.itemID == itemID and o.unitPrice == unitPrice then
+            sum = sum + (o.quantity or 0)
+        end
+    end
+    return sum
+end
+
+function Selling:OnCommoditySearchResultsUpdated(itemID)
+    if not itemID or not Core.useModernAH or not C_AuctionHouse then
+        return
+    end
+    local isRelevant = (self.depthInFlightItemID == itemID)
+    if not isRelevant then
+        for _, o in ipairs(self.ownedListings) do
+            if not o.isSold and o.itemID == itemID then
+                isRelevant = true
+                break
+            end
+        end
+    end
+    if not isRelevant then
+        return
+    end
+
+    local num = C_AuctionHouse.GetNumCommoditySearchResults(itemID) or 0
+    local tiers = {}
+    local minPrice = nil
+    local totalQty = 0
+    for i = 1, num do
+        local info = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
+        if info and info.unitPrice and info.unitPrice > 0 and (info.quantity or 0) > 0 then
+            totalQty = totalQty + info.quantity
+            if not minPrice or info.unitPrice < minPrice then
+                minPrice = info.unitPrice
+            end
+            if #tiers < 30 then
+                local ownerQty = 0
+                if type(info.numOwnerItems) == "number" then
+                    ownerQty = info.numOwnerItems
+                elseif info.containsOwnerItem then
+                    ownerQty = math.min(info.quantity, self:CountOwnedUnitsAtPrice(itemID, info.unitPrice))
+                end
+                tiers[#tiers + 1] = {
+                    price = info.unitPrice,
+                    qty = info.quantity,
+                    ownerQty = ownerQty,
+                }
+            end
+        end
+    end
+
+    self:ApplyDepthTiersForItem(itemID, tiers, minPrice, totalQty)
+end
+
+function Selling:OnItemSearchResultsUpdated(itemKey)
+    local itemID = (type(itemKey) == "table" and itemKey.itemID) or (type(itemKey) == "number" and itemKey) or nil
+    if not itemID or self.depthInFlightItemID ~= itemID or not C_AuctionHouse then
+        return
+    end
+
+    local ik = (type(itemKey) == "table") and itemKey or C_AuctionHouse.MakeItemKey(itemID)
+    local num = C_AuctionHouse.GetNumItemSearchResults(ik) or 0
+    local tierMap = {}
+    local minPrice = nil
+    local totalQty = 0
+    for i = 1, num do
+        local info = C_AuctionHouse.GetItemSearchResultInfo(ik, i)
+        if info and info.buyoutAmount and info.buyoutAmount > 0 then
+            local q = (info.quantity and info.quantity > 0) and info.quantity or 1
+            local up = math.floor((info.buyoutAmount / q) + 0.5)
+            totalQty = totalQty + q
+            if not minPrice or up < minPrice then
+                minPrice = up
+            end
+            local t = tierMap[up]
+            if not t then
+                t = { price = up, qty = 0, ownerQty = 0 }
+                tierMap[up] = t
+            end
+            t.qty = t.qty + q
+            if info.containsOwnerItem then
+                t.ownerQty = t.ownerQty + q
+            end
+        end
+    end
+
+    local tiers = {}
+    for _, t in pairs(tierMap) do
+        tiers[#tiers + 1] = t
+    end
+    table.sort(tiers, function(a, b) return a.price < b.price end)
+    while #tiers > 30 do
+        table.remove(tiers)
+    end
+
+    self:ApplyDepthTiersForItem(itemID, tiers, minPrice, totalQty)
+end
+
+function Selling:StepUndercutDepthQueue()
+    if not Core.useModernAH or not Core:IsAHOpen() or not C_AuctionHouse then
+        return
+    end
+
+    local nowGt = GetTime()
+    -- Recover cleanly if an in-flight depth query timed out
+    if self.depthInFlightItemID then
+        if (nowGt - (self.depthSentAt or 0)) >= 5.0 then
+            self.depthCheckedAt[self.depthInFlightItemID] = time()
+            self.depthInFlightItemID = nil
+            self.depthSentAt = 0
+            if NS.UI then
+                NS.UI:RefreshSellingList()
+            end
+        else
+            return
+        end
+    end
+
+    if #self.depthQueue == 0 then
+        return
+    end
+
+    -- Never interfere while Scanner is running a Sniper or Material scan
+    if NS.Scanner and (NS.Scanner.mode ~= "IDLE" or NS.Scanner.awaitingResponse or NS.Scanner.pendingQuery) then
+        return
+    end
+
+    if C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then
+        return
+    end
+
+    local nextID = table.remove(self.depthQueue, 1)
+    if not nextID then
+        return
+    end
+
+    self.depthInFlightItemID = nextID
+    self.depthSentAt = nowGt
+    self.depthCheckedAt[nextID] = time()
+
+    local order = (Enum and Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price) or 0
+    local sorts = { { sortOrder = order, reverseSort = false } }
+    local ok = pcall(C_AuctionHouse.SendSearchQuery, C_AuctionHouse.MakeItemKey(nextID), sorts, false)
+    if not ok then
+        self.depthInFlightItemID = nil
+        self.depthSentAt = 0
+    end
 end
 
 local function GetStatusSortRank(listing)
@@ -894,7 +1190,7 @@ local function GetCancelKey(listing)
 end
 
 --- Recomputes undercut status, sort order, and stats across Selling.ownedListings.
-function Selling:RefreshOwnedMarketStatus()
+function Selling:RefreshOwnedMarketStatus(skipDepthQueue)
     Core:EnsureDB()
     local nowGt = GetTime()
     local totalListings = 0
@@ -913,16 +1209,29 @@ function Selling:RefreshOwnedMarketStatus()
         o.pendingCancel = (cKey and self.pendingCancelIDs[cKey] and self.pendingCancelIDs[cKey] > nowGt) and true or false
         if o.isSold then
             o.isUndercut = false
+            o.undercutAheadQty = nil
+            o.undercutWallCost = nil
+            o.samePriceOtherQty = nil
             o.status = "SOLD"
             soldCount = soldCount + 1
             soldUnits = soldUnits + (o.quantity or 0)
             soldGross = soldGross + (o.totalGross or 0)
             soldNet = soldNet + (o.totalNet or 0)
         else
-            local marketLow, marketQty = GetMarketDataForOwned(o.itemID, o.matKey)
+            local marketLow, marketQty, tiers, tiersTs, marketTs = GetMarketDataForOwned(o.itemID, o.matKey)
+            local aheadQty, aheadCost, samePriceOtherQty, tierMin = ComputeUndercutDepth(tiers, o.unitPrice)
+            if tiersTs > 0 and tiersTs >= marketTs and tierMin and tierMin > 0 then
+                marketLow = tierMin
+            end
             o.marketLowest = marketLow
             o.marketTotalQty = marketQty
+            o.undercutAheadQty = aheadQty
+            o.undercutWallCost = aheadCost
+            o.samePriceOtherQty = samePriceOtherQty
             o.isUndercut = (marketLow and marketLow > 0 and o.unitPrice and o.unitPrice > marketLow) and true or false
+            if o.isUndercut and tiersTs > 0 and tiersTs >= marketTs and aheadQty == 0 then
+                o.isUndercut = false
+            end
             o.status = o.isUndercut and "UNDERCUT" or "OK"
             totalListings = totalListings + 1
             totalUnits = totalUnits + (o.quantity or 0)
@@ -968,6 +1277,10 @@ function Selling:RefreshOwnedMarketStatus()
         soldNet = soldNet,
         updatedAt = updatedAt,
     }
+
+    if not skipDepthQueue and undercutCount > 0 then
+        self:QueueUndercutDepthScan(false)
+    end
 
     if NS.UI then
         NS.UI:UpdateTabLabels()
@@ -1350,6 +1663,9 @@ end
 function Selling:OnAuctionHouseClosed()
     self.pendingUntil = {}
     self.pendingCancelIDs = {}
+    self.depthQueue = {}
+    self.depthInFlightItemID = nil
+    self.depthSentAt = 0
     self:ClearWheelBindings()
     if NS.UI then
         NS.UI:RefreshSellingList()
@@ -1388,11 +1704,20 @@ function Selling:OnItemInfoReceived()
     end
 end
 
--- Hover polling for "NONE" (window-hover only) sell wheel mode
+-- Hover polling for "NONE" (window-hover only) sell wheel mode + undercut depth queue driver
 local sellHoverTicker = CreateFrame("Frame")
 local sellHoverAccum = 0
+local sellDepthAccum = 0
 
 sellHoverTicker:SetScript("OnUpdate", function(_, elapsed)
+    if Core.useModernAH and (#Selling.depthQueue > 0 or Selling.depthInFlightItemID) then
+        sellDepthAccum = sellDepthAccum + elapsed
+        if sellDepthAccum >= 0.20 then
+            sellDepthAccum = 0
+            Selling:StepUndercutDepthQueue()
+        end
+    end
+
     if not (Core.db and Core.db.settings and Core.db.settings.sellWheelEnabled
         and Core.db.settings.sellWheelModifier == "NONE") then
         return

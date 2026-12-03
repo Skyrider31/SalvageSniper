@@ -1973,9 +1973,15 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if NS.Scanner then
             NS.Scanner:OnModernItemSearchUpdated(arg1)
         end
+        if NS.Selling and NS.Selling.OnItemSearchResultsUpdated then
+            NS.Selling:OnItemSearchResultsUpdated(arg1)
+        end
     elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
         if NS.Scanner then
             NS.Scanner:OnModernCommoditySearchUpdated(arg1)
+        end
+        if NS.Selling and NS.Selling.OnCommoditySearchResultsUpdated then
+            NS.Selling:OnCommoditySearchResultsUpdated(arg1)
         end
     elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
         if NS.Scanner then

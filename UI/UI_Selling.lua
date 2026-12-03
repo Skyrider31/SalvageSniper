@@ -458,8 +458,12 @@ function UI:BuildSellingTab(parent)
             Selling:ScanBags()
             Selling:QueryOwnedAuctions()
         end
-        if UI.sellSubTab == "OWNED" and Core:IsAHOpen() and Scanner and Scanner.mode == "IDLE" then
-            Scanner:StartMaterialScan()
+        if UI.sellSubTab == "OWNED" and Core:IsAHOpen() then
+            if Scanner and Scanner.mode == "IDLE" then
+                Scanner:StartMaterialScan()
+            elseif Selling then
+                Selling:QueueUndercutDepthScan(true)
+            end
         end
     end)
 
@@ -669,23 +673,23 @@ function UI:CreateOwnedAuctionRow(parent, idx)
 
     local nameText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
     nameText:SetPoint("LEFT", icon, "RIGHT", 6, 0)
-    nameText:SetWidth(192)
+    nameText:SetWidth(186)
     nameText:SetJustifyH("LEFT")
     if nameText.SetWordWrap then
         nameText:SetWordWrap(false)
     end
     row.nameText = nameText
 
-    -- Two-line price cell: top = your unit price, bottom = cheapest AH price / status
+    -- Two-line price cell: top = your unit price, bottom = cheapest AH price (+ undercut qty) / status
     local unitText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
     unitText:SetPoint("TOPRIGHT", row, "TOPLEFT", 372, -3)
-    unitText:SetWidth(146)
+    unitText:SetWidth(154)
     unitText:SetJustifyH("RIGHT")
     row.unitText = unitText
 
     local marketText = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
     marketText:SetPoint("BOTTOMRIGHT", row, "BOTTOMLEFT", 372, 3)
-    marketText:SetWidth(146)
+    marketText:SetWidth(154)
     marketText:SetJustifyH("RIGHT")
     row.marketText = marketText
 
@@ -714,16 +718,19 @@ function UI:CreateOwnedAuctionRow(parent, idx)
         local o = row.owned
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         if not Core:IsAHOpen() then
-            GameTooltip:SetText("Hôtel des Ventes fermé", 0.94, 0.27, 0.27)
-            GameTooltip:AddLine("Ouvrez l'Hôtel des Ventes pour annuler cette enchère.", 0.8, 0.8, 0.8, true)
+            GameTooltip:SetText(Tr("Hôtel des Ventes fermé", "Auction House closed"), 0.94, 0.27, 0.27)
+            GameTooltip:AddLine(Tr("Ouvrez l'Hôtel des Ventes pour annuler cette enchère.", "Open the Auction House to cancel this auction."), 0.8, 0.8, 0.8, true)
         elseif o.isUndercut then
-            GameTooltip:SetText("Enchère dépassée (Undercut)", 0.94, 0.27, 0.27)
-            GameTooltip:AddDoubleLine("Ton prix :", Data:FormatMoney(o.unitPrice), 0.8, 0.8, 0.8, 1, 1, 1)
-            GameTooltip:AddDoubleLine("Min. HV actuel :", Data:FormatMoney(o.marketLowest), 0.96, 0.62, 0.04, 1, 1, 1)
-            GameTooltip:AddLine("Cliquez pour annuler cette vente (les objets iront dans votre boîte aux lettres).", 0.75, 0.78, 0.82, true)
+            GameTooltip:SetText(Tr("Enchère dépassée (Undercut)", "Auction Undercut"), 0.94, 0.27, 0.27)
+            GameTooltip:AddDoubleLine(Tr("Ton prix :", "Your price:"), Data:FormatMoney(o.unitPrice, false, true), 0.8, 0.8, 0.8, 1, 1, 1)
+            GameTooltip:AddDoubleLine(Tr("Min. HV actuel :", "Current AH min:"), Data:FormatMoney(o.marketLowest, false, true), 0.96, 0.62, 0.04, 1, 1, 1)
+            if o.undercutAheadQty and o.undercutAheadQty > 0 then
+                GameTooltip:AddDoubleLine(Tr("Items devant toi :", "Items ahead of you:"), "|cffF59E0B" .. tostring(o.undercutAheadQty) .. " u.|r", 0.96, 0.62, 0.04, 1, 1, 1)
+            end
+            GameTooltip:AddLine(Tr("Cliquez pour annuler cette vente (les objets iront dans votre boîte aux lettres).", "Click to cancel this listing (items will be sent to your mailbox)."), 0.75, 0.78, 0.82, true)
         else
-            GameTooltip:SetText("Annuler cette enchère (1 clic)", 0.96, 0.62, 0.04)
-            GameTooltip:AddLine("Votre prix est actuellement le meilleur (ou non scanné). Cliquez pour annuler quand même.", 0.8, 0.8, 0.8, true)
+            GameTooltip:SetText(Tr("Annuler cette enchère (1 clic)", "Cancel this auction (1 click)"), 0.96, 0.62, 0.04)
+            GameTooltip:AddLine(Tr("Votre prix est actuellement le meilleur (ou non scanné). Cliquez pour annuler quand même.", "Your price is currently the lowest (or not scanned). Click to cancel anyway."), 0.8, 0.8, 0.8, true)
         end
         GameTooltip:Show()
     end
@@ -771,8 +778,17 @@ function UI:CreateOwnedAuctionRow(parent, idx)
                         if diff > 0 then
                             GameTooltip:AddDoubleLine(Tr("Écart unitaire :", "Unit spread:"), "|cffF59E0B+" .. Data:FormatMoney(diff, false, true) .. Tr(" au-dessus|r", " above|r"), 0.75, 0.78, 0.82, 1, 1, 1)
                         end
+                        if o.undercutAheadQty and o.undercutAheadQty > 0 then
+                            GameTooltip:AddDoubleLine(Tr("Items devant toi (undercut) :", "Items undercutting you:"), "|cffF59E0B" .. tostring(o.undercutAheadQty) .. " u.|r", 0.96, 0.62, 0.04, 1, 1, 1)
+                            if o.undercutWallCost and o.undercutWallCost > 0 then
+                                GameTooltip:AddDoubleLine(Tr("Coût rachat de l'undercut :", "Cost to buy out undercut:"), Data:FormatMoney(o.undercutWallCost), 0.75, 0.78, 0.82, 0.95, 0.96, 0.97)
+                            end
+                        end
                     else
                         GameTooltip:AddDoubleLine(Tr("Statut marché :", "Market status:"), Tr("|cffA3E635Meilleur prix HV|r", "|cffA3E635Lowest AH price|r"), 0.64, 0.90, 0.21, 1, 1, 1)
+                    end
+                    if o.samePriceOtherQty and o.samePriceOtherQty > 0 then
+                        GameTooltip:AddDoubleLine(Tr("Même prix (autres vendeurs) :", "Same price (other sellers):"), tostring(o.samePriceOtherQty) .. " u.", 0.75, 0.78, 0.82, 0.85, 0.87, 0.90)
                     end
                     if o.marketTotalQty and o.marketTotalQty > 0 then
                         GameTooltip:AddDoubleLine(Tr("Volume total HV :", "Total AH volume:"), tostring(o.marketTotalQty) .. " u.", 0.75, 0.78, 0.82, 0.85, 0.87, 0.90)
@@ -1344,7 +1360,14 @@ function UI:RefreshSellingList()
                     row.soldBadge:Show()
                 else
                     if o.isUndercut and o.marketLowest and o.marketLowest > 0 then
-                        row.marketText:SetText("|cffEF4444Min: " .. Data:FormatMoney(o.marketLowest, false, showExactCopper) .. "|r")
+                        local minStr = "|cffEF4444Min: " .. Data:FormatMoney(o.marketLowest, false, showExactCopper) .. "|r"
+                        if o.undercutAheadQty and o.undercutAheadQty > 0 then
+                            row.marketText:SetText(minStr .. " |cffF59E0B(x" .. tostring(o.undercutAheadQty) .. ")|r")
+                        elseif Selling and Selling:IsDepthPendingForItem(o.itemID) then
+                            row.marketText:SetText(minStr .. " |cff9CA3AF(...)|r")
+                        else
+                            row.marketText:SetText(minStr)
+                        end
                     elseif o.marketLowest and o.marketLowest > 0 then
                         row.marketText:SetText(Tr("|cffA3E635Meilleur prix|r", "|cffA3E635Best price|r"))
                     else
