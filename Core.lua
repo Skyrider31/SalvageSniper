@@ -11,6 +11,7 @@ _G.SalvageSniper = NS
 
 Core.isAHOpen = false
 Core.db = nil
+Core.charDB = nil
 Core.useModernAH = (type(C_AuctionHouse) == "table" and type(C_AuctionHouse.SendBrowseQuery) == "function")
 Core.SALVAGER_DURATION = 15 * 60 -- 15 minutes (900 seconds)
 Core.SALVAGER_ITEM_ID = 279985
@@ -42,12 +43,82 @@ function Core:IsAHOpen()
     return self.isAHOpen and true or false
 end
 
---- Ensures SavedVariables DB is initialized even if invoked early.
+--- Ensures SavedVariables DB (account + per-character) is initialized even if invoked early.
 function Core:EnsureDB()
-    if not self.db then
+    if not self.db or not self.charDB then
         self:InitDB()
     end
     return self.db
+end
+
+--- Ensures per-character SavedVariables DB (SalvageSniperCharDB) is initialized.
+function Core:EnsureCharDB()
+    if not self.charDB then
+        self:InitDB()
+    end
+    return self.charDB
+end
+
+--- Returns the current player's display name (without realm).
+function Core:GetCharacterName()
+    local name = UnitName and UnitName("player") or nil
+    if name and name ~= "" and name ~= "Unknown" then
+        return name
+    end
+    return Tr("Perso", "Char")
+end
+
+--- Returns a stable "Name-Realm" key for the current character.
+function Core:GetCharacterKey()
+    local name = self:GetCharacterName()
+    local realm = (GetRealmName and GetRealmName()) or ""
+    if realm ~= "" then
+        return name .. "-" .. realm
+    end
+    return name
+end
+
+--- Safe cross-client check (WoW Forever 12.x + Classic Era) for whether this character knows Disenchant (Enchanting).
+function Core:PlayerKnowsDisenchant()
+    local DE_SPELL_ID = 13262
+    if C_SpellBook then
+        if type(C_SpellBook.IsSpellKnown) == "function" then
+            local ok, known = pcall(C_SpellBook.IsSpellKnown, DE_SPELL_ID)
+            if ok and known then
+                return true
+            end
+        end
+        if type(C_SpellBook.IsSpellInSpellBook) == "function" then
+            local ok, known = pcall(C_SpellBook.IsSpellInSpellBook, DE_SPELL_ID)
+            if ok and known then
+                return true
+            end
+        end
+    end
+    if type(IsPlayerSpell) == "function" then
+        local ok, known = pcall(IsPlayerSpell, DE_SPELL_ID)
+        if ok and known then
+            return true
+        end
+    end
+    if type(IsSpellKnown) == "function" then
+        local ok, known = pcall(IsSpellKnown, DE_SPELL_ID)
+        if ok and known then
+            return true
+        end
+    end
+    if type(GetProfessions) == "function" and type(GetProfessionInfo) == "function" then
+        local p1, p2 = GetProfessions()
+        for _, profIdx in ipairs({ p1, p2 }) do
+            if profIdx then
+                local ok, _, _, _, _, _, _, skillLine = pcall(GetProfessionInfo, profIdx)
+                if ok and skillLine == 333 then -- Enchanting
+                    return true
+                end
+            end
+        end
+    end
+    return false
 end
 
 local PREFIX = "|cffA3E635[SalvageSniper]|r "
@@ -208,30 +279,49 @@ function Core:InitDB()
         end
     end
 
-    if type(db.stats) ~= "table" then
-        db.stats = {
+    if type(db.marketPrices) ~= "table" then
+        db.marketPrices = {}
+    end
+
+    if db.settings.dashboardPeriod ~= "SESSION"
+        and db.settings.dashboardPeriod ~= "7D"
+        and db.settings.dashboardPeriod ~= "14D"
+        and db.settings.dashboardPeriod ~= "30D"
+        and db.settings.dashboardPeriod ~= "ALL" then
+        db.settings.dashboardPeriod = "14D"
+    end
+    if db.settings.dashboardChartMode ~= "CUMUL"
+        and db.settings.dashboardChartMode ~= "DAILY"
+        and db.settings.dashboardChartMode ~= "EV_VS_REAL" then
+        db.settings.dashboardChartMode = "CUMUL"
+    end
+
+    -- Per-character SavedVariables (stats, DE session, active AH listings, profit ledger, Salvager timer)
+    if type(SalvageSniperCharDB) ~= "table" then
+        SalvageSniperCharDB = {}
+    end
+    local cdb = SalvageSniperCharDB
+
+    if type(cdb.stats) ~= "table" then
+        cdb.stats = {
             count = 0,
             spent = 0,
             evTotal = 0,
             profit = 0,
         }
     else
-        db.stats.count = db.stats.count or 0
-        db.stats.spent = db.stats.spent or 0
-        db.stats.evTotal = db.stats.evTotal or 0
-        db.stats.profit = db.stats.profit or 0
+        cdb.stats.count = cdb.stats.count or 0
+        cdb.stats.spent = cdb.stats.spent or 0
+        cdb.stats.evTotal = cdb.stats.evTotal or 0
+        cdb.stats.profit = cdb.stats.profit or 0
     end
 
-    if type(db.salvagerExpiresAt) ~= "number" then
-        db.salvagerExpiresAt = 0
+    if type(cdb.salvagerExpiresAt) ~= "number" then
+        cdb.salvagerExpiresAt = 0
     end
 
-    if type(db.marketPrices) ~= "table" then
-        db.marketPrices = {}
-    end
-
-    if type(db.ownedAuctions) ~= "table" then
-        db.ownedAuctions = {
+    if type(cdb.ownedAuctions) ~= "table" then
+        cdb.ownedAuctions = {
             items = {},
             listings = {},
             totalListings = 0,
@@ -248,8 +338,8 @@ function Core:InitDB()
         }
     end
 
-    if type(db.deSession) ~= "table" then
-        db.deSession = {
+    if type(cdb.deSession) ~= "table" then
+        cdb.deSession = {
             disenchanted = 0,
             loot = {},
             expectedEV = 0,
@@ -259,47 +349,120 @@ function Core:InitDB()
             startedAt = time(),
         }
     else
-        db.deSession.disenchanted = db.deSession.disenchanted or 0
-        if type(db.deSession.loot) ~= "table" then
-            db.deSession.loot = {}
+        cdb.deSession.disenchanted = cdb.deSession.disenchanted or 0
+        if type(cdb.deSession.loot) ~= "table" then
+            cdb.deSession.loot = {}
         end
-        db.deSession.expectedEV = db.deSession.expectedEV or 0
-        db.deSession.npcValue = db.deSession.npcValue or 0
-        db.deSession.spent = db.deSession.spent or 0
-        db.deSession.boughtCount = db.deSession.boughtCount or 0
-        db.deSession.startedAt = db.deSession.startedAt or time()
+        cdb.deSession.expectedEV = cdb.deSession.expectedEV or 0
+        cdb.deSession.npcValue = cdb.deSession.npcValue or 0
+        cdb.deSession.spent = cdb.deSession.spent or 0
+        cdb.deSession.boughtCount = cdb.deSession.boughtCount or 0
+        cdb.deSession.startedAt = cdb.deSession.startedAt or time()
     end
 
-    if db.settings.dashboardPeriod ~= "SESSION"
-        and db.settings.dashboardPeriod ~= "7D"
-        and db.settings.dashboardPeriod ~= "14D"
-        and db.settings.dashboardPeriod ~= "30D"
-        and db.settings.dashboardPeriod ~= "ALL" then
-        db.settings.dashboardPeriod = "14D"
-    end
-    if db.settings.dashboardChartMode ~= "CUMUL"
-        and db.settings.dashboardChartMode ~= "DAILY"
-        and db.settings.dashboardChartMode ~= "EV_VS_REAL" then
-        db.settings.dashboardChartMode = "CUMUL"
-    end
-
-    if type(db.history) ~= "table" then
-        db.history = {
+    if type(cdb.history) ~= "table" then
+        cdb.history = {
             days = {},
             sessionPoints = {},
             seededFromLegacy = false,
         }
     else
-        if type(db.history.days) ~= "table" then
-            db.history.days = {}
+        if type(cdb.history.days) ~= "table" then
+            cdb.history.days = {}
         end
-        if type(db.history.sessionPoints) ~= "table" then
-            db.history.sessionPoints = {}
+        if type(cdb.history.sessionPoints) ~= "table" then
+            cdb.history.sessionPoints = {}
         end
     end
 
     self.db = db
+    self.charDB = cdb
     self:SeedHistoryFromLegacyIfNeeded()
+end
+
+--- One-time smart migration from legacy account-wide SalvageSniperDB fields into
+--- per-character SalvageSniperCharDB. Called on PLAYER_LOGIN so spellbook checks work:
+--- if legacy data contains Disenchants, only an Enchanter claims it so non-enchanter
+--- alts (e.g. a Rogue) start completely clean without inheriting the Enchanter's stats.
+function Core:TryMigrateLegacyCharData()
+    self:EnsureDB()
+    local db = self.db
+    local cdb = self.charDB
+    if db.legacyCharMigrated then
+        return false
+    end
+
+    local legHist = type(db.history) == "table" and db.history or nil
+    local legStats = type(db.stats) == "table" and db.stats or nil
+    local legDE = type(db.deSession) == "table" and db.deSession or nil
+    local legOwned = type(db.ownedAuctions) == "table" and db.ownedAuctions or nil
+
+    local hasLegacyDE = false
+    if legDE and (legDE.disenchanted or 0) > 0 then
+        hasLegacyDE = true
+    end
+    if not hasLegacyDE and legHist and type(legHist.days) == "table" then
+        for _, d in pairs(legHist.days) do
+            if type(d) == "table" and ((d.deCount or 0) > 0 or (d.deLootNet or 0) > 0) then
+                hasLegacyDE = true
+                break
+            end
+        end
+    end
+
+    local hasAnyLegacy = hasLegacyDE
+        or (legStats and ((legStats.count or 0) > 0 or (legStats.spent or 0) > 0))
+        or (legOwned and (legOwned.updatedAt or 0) > 0)
+        or (legHist and type(legHist.days) == "table" and next(legHist.days) ~= nil)
+
+    if not hasAnyLegacy then
+        -- Nothing to migrate; mark done and clean up legacy keys if any
+        db.legacyCharMigrated = true
+        db.history = nil
+        db.stats = nil
+        db.deSession = nil
+        db.ownedAuctions = nil
+        db.salvagerExpiresAt = nil
+        return false
+    end
+
+    -- Wait for an Enchanter to claim legacy data that includes Disenchants
+    if hasLegacyDE and not self:PlayerKnowsDisenchant() then
+        return false
+    end
+
+    -- Only migrate into an empty character DB (never overwrite existing per-char progress)
+    local charHasData = ((cdb.stats.count or 0) > 0)
+        or ((cdb.deSession.disenchanted or 0) > 0)
+        or (next(cdb.history.days) ~= nil)
+    if not charHasData then
+        if legStats then
+            cdb.stats = legStats
+        end
+        if legDE then
+            cdb.deSession = legDE
+        end
+        if legOwned then
+            cdb.ownedAuctions = legOwned
+        end
+        if legHist then
+            cdb.history = legHist
+            if type(cdb.history.days) ~= "table" then cdb.history.days = {} end
+            if type(cdb.history.sessionPoints) ~= "table" then cdb.history.sessionPoints = {} end
+        end
+        if type(db.salvagerExpiresAt) == "number" and db.salvagerExpiresAt > time() then
+            cdb.salvagerExpiresAt = db.salvagerExpiresAt
+        end
+        self:SeedHistoryFromLegacyIfNeeded()
+    end
+
+    db.legacyCharMigrated = self:GetCharacterKey()
+    db.history = nil
+    db.stats = nil
+    db.deSession = nil
+    db.ownedAuctions = nil
+    db.salvagerExpiresAt = nil
+    return true
 end
 
 -- ============================================================================
@@ -492,9 +655,9 @@ end
 
 --- Starts (or restarts) the 15-minute Arcane Salvager countdown.
 function Core:StartSalvagerTimer(durationSeconds, sourceLabel)
-    self:EnsureDB()
+    local cdb = self:EnsureCharDB()
     local dur = durationSeconds or self.SALVAGER_DURATION
-    self.db.salvagerExpiresAt = time() + math.floor(dur + 0.5)
+    cdb.salvagerExpiresAt = time() + math.floor(dur + 0.5)
     self.salvagerWarnedOneMin = (dur <= 60)
     self.salvagerExpiredNotified = false
 
@@ -515,8 +678,8 @@ end
 
 --- Clears/stops the Arcane Salvager timer.
 function Core:ClearSalvagerTimer()
-    self:EnsureDB()
-    self.db.salvagerExpiresAt = 0
+    local cdb = self:EnsureCharDB()
+    cdb.salvagerExpiresAt = 0
     self.salvagerWarnedOneMin = false
     self.salvagerExpiredNotified = false
     if NS.UI then
@@ -526,10 +689,10 @@ end
 
 --- Returns remaining seconds (> 0 if active), or 0 if inactive/expired.
 function Core:GetSalvagerRemaining()
-    if not self.db or not self.db.salvagerExpiresAt or self.db.salvagerExpiresAt <= 0 then
+    if not self.charDB or not self.charDB.salvagerExpiresAt or self.charDB.salvagerExpiresAt <= 0 then
         return 0
     end
-    local rem = self.db.salvagerExpiresAt - time()
+    local rem = self.charDB.salvagerExpiresAt - time()
     if rem <= 0 then
         return 0
     end
@@ -602,13 +765,13 @@ salvagerTicker:SetScript("OnUpdate", function(_, elapsed)
     end
     salvagerAccum = 0
 
-    if not Core.db or not Core.db.salvagerExpiresAt or Core.db.salvagerExpiresAt <= 0 then
+    if not Core.charDB or not Core.charDB.salvagerExpiresAt or Core.charDB.salvagerExpiresAt <= 0 then
         return
     end
 
-    local rem = Core.db.salvagerExpiresAt - time()
+    local rem = Core.charDB.salvagerExpiresAt - time()
     if rem <= 0 then
-        Core.db.salvagerExpiresAt = 0
+        Core.charDB.salvagerExpiresAt = 0
         if not Core.salvagerExpiredNotified then
             Core.salvagerExpiredNotified = true
             Core:Print(Tr("|cffEF4444Votre Salvateur arcanique (15 min) vient d'expirer !|r", "|cffEF4444Your Arcane Salvager (15 min) has expired!|r"))
@@ -671,17 +834,18 @@ function Core:RecordPurchase(deal)
         table.remove(s.recent)
     end
 
-    -- Persistent lifetime stats
-    local total = self.db.stats
+    -- Persistent per-character lifetime stats
+    local cdb = self:EnsureCharDB()
+    local total = cdb.stats
     total.count = (total.count or 0) + 1
     total.spent = (total.spent or 0) + buyout
     total.evTotal = (total.evTotal or 0) + ev
     total.profit = (total.profit or 0) + profit
 
-    -- Track material spend in active Disenchant session (persists across /reload)
-    if type(self.db.deSession) == "table" then
-        self.db.deSession.spent = (self.db.deSession.spent or 0) + buyout
-        self.db.deSession.boughtCount = (self.db.deSession.boughtCount or 0) + 1
+    -- Track material spend in active Disenchant session (per-character, persists across /reload)
+    if type(cdb.deSession) == "table" then
+        cdb.deSession.spent = (cdb.deSession.spent or 0) + buyout
+        cdb.deSession.boughtCount = (cdb.deSession.boughtCount or 0) + 1
     end
 
     -- Record into persistent daily + session profit ledger
@@ -697,7 +861,7 @@ function Core:RecordPurchase(deal)
 end
 
 function Core:ResetStats(includeAllTime)
-    self:EnsureDB()
+    local cdb = self:EnsureCharDB()
     self.sessionStats = {
         count = 0,
         spent = 0,
@@ -707,25 +871,28 @@ function Core:ResetStats(includeAllTime)
         recent = {},
     }
     if includeAllTime then
-        self.db.stats = {
+        cdb.stats = {
             count = 0,
             spent = 0,
             evTotal = 0,
             profit = 0,
         }
-        self:Print(Tr("Statistiques d'achats (session + cumul total) réinitialisées.", "Purchase stats (session + all-time) reset."))
+        self:Print(TrF("Statistiques d'achats (%s : session + cumul total) réinitialisées.", "Purchase stats (%s: session + all-time) reset.", self:GetCharacterName()))
     else
         self:Print(Tr("Compteur d'achats de la session réinitialisé.", "Session purchase counter reset."))
     end
     if NS.UI then
         NS.UI:UpdateStatsBadge()
+        if NS.UI.RefreshDashboard then
+            NS.UI:RefreshDashboard()
+        end
     end
 end
 
 function Core:PrintStatsReport()
-    self:EnsureDB()
+    local cdb = self:EnsureCharDB()
     local s = self.sessionStats
-    local t = self.db.stats
+    local t = cdb.stats
     self:Print(TrF(
         "Session : |cffF3F4F6%d|r objet%s | Dépensé : %s | Profit estimé : |cffA3E635%s|r",
         "Session: |cffF3F4F6%d|r item%s | Spent: %s | Est. profit: |cffA3E635%s|r",
@@ -780,21 +947,21 @@ function Core:ComputeMethodProfit(boughtCount, spent, estProfit, deCount, deExpe
 end
 
 function Core:EnsureHistoryDB()
-    self:EnsureDB()
-    if type(self.db.history) ~= "table" then
-        self.db.history = {
+    local cdb = self:EnsureCharDB()
+    if type(cdb.history) ~= "table" then
+        cdb.history = {
             days = {},
             sessionPoints = {},
             seededFromLegacy = true,
         }
     end
-    if type(self.db.history.days) ~= "table" then
-        self.db.history.days = {}
+    if type(cdb.history.days) ~= "table" then
+        cdb.history.days = {}
     end
-    if type(self.db.history.sessionPoints) ~= "table" then
-        self.db.history.sessionPoints = {}
+    if type(cdb.history.sessionPoints) ~= "table" then
+        cdb.history.sessionPoints = {}
     end
-    return self.db.history
+    return cdb.history
 end
 
 function Core:GetOrCreateDayHistory(ts)
@@ -856,8 +1023,9 @@ function Core:SeedHistoryFromLegacyIfNeeded()
         return
     end
 
-    local de = self.db.deSession
-    local st = self.db.stats
+    local cdb = self:EnsureCharDB()
+    local de = cdb.deSession
+    local st = cdb.stats
     local hasDE = type(de) == "table" and ((de.disenchanted or 0) > 0 or (de.boughtCount or 0) > 0 or (de.spent or 0) > 0)
     local hasStats = type(st) == "table" and ((st.count or 0) > 0 or (st.spent or 0) > 0)
 
@@ -1084,15 +1252,18 @@ function Core:GetHistorySummary(period)
     end
 
     if period == "SESSION" then
-        -- Use today's live session stats + active DE session
+        -- Use this character's live session stats + active DE session
+        local cdb = self:EnsureCharDB()
         local s = self.sessionStats
-        local de = self.db.deSession
+        local de = cdb.deSession
         local today = h.days[self:GetDateKey(time())]
 
         out.boughtCount = (de and de.boughtCount and de.boughtCount > 0) and de.boughtCount or (s and s.count or 0)
         out.spent = (de and de.spent and de.spent > 0) and de.spent or (s and s.spent or 0)
-        out.boughtEV = (s and s.evTotal and s.evTotal > 0) and s.evTotal or (today and today.boughtEV or 0)
-        out.estProfit = (s and s.profit and s.count > 0) and s.profit or (today and today.estProfit or 0)
+        if out.boughtCount > 0 then
+            out.boughtEV = (s and s.evTotal and s.evTotal > 0) and s.evTotal or (today and today.boughtEV or 0)
+            out.estProfit = (s and s.profit and s.count > 0) and s.profit or (today and today.estProfit or 0)
+        end
         out.deCount = (de and de.disenchanted) or 0
         out.deExpectedEV = (de and de.expectedEV) or 0
         out.deNpcValue = (de and de.npcValue) or 0
@@ -1122,7 +1293,7 @@ function Core:GetHistorySummary(period)
                     profit = b.profit or 0,
                 }
             end
-        elseif today and type(today.byBracket) == "table" then
+        elseif out.boughtCount > 0 and today and type(today.byBracket) == "table" then
             for bId, b in pairs(today.byBracket) do
                 bracketMap[bId] = {
                     bracketId = bId,
@@ -1320,18 +1491,65 @@ function Core:GetHistorySummary(period)
 end
 
 function Core:ResetHistory(clearAllDays)
+    local cdb = self:EnsureCharDB()
     local h = self:EnsureHistoryDB()
     h.sessionPoints = {}
     self.lastHistoryDECastEV = 0
     self.lastHistoryDECastNPC = 0
+
+    -- Always clear active session counters & DE session so "Session" view resets cleanly to 0
+    self.sessionStats = {
+        count = 0,
+        spent = 0,
+        evTotal = 0,
+        profit = 0,
+        byBracket = {},
+        recent = {},
+    }
+    cdb.deSession = {
+        disenchanted = 0,
+        loot = {},
+        expectedEV = 0,
+        npcValue = 0,
+        spent = 0,
+        boughtCount = 0,
+        startedAt = time(),
+    }
+    if NS.Disenchant then
+        NS.Disenchant.sessionDisenchanted = 0
+        NS.Disenchant.activeDEItem = nil
+        NS.Disenchant.deLootWindowUntil = 0
+    end
+
+    local charName = self:GetCharacterName()
     if clearAllDays then
         h.days = {}
-        self:Print(Tr("Historique complet des profits réinitialisé.", "Full profit history reset."))
+        cdb.stats = {
+            count = 0,
+            spent = 0,
+            evTotal = 0,
+            profit = 0,
+        }
+        self:Print(TrF(
+            "Historique complet réinitialisé pour |cffA3E635%s|r (session + tous les jours + cumul).",
+            "Full profit history reset for |cffA3E635%s|r (session + all days + lifetime).",
+            charName
+        ))
     else
-        self:Print(Tr("Courbe de session réinitialisée (l'historique journalier est conservé).", "Session curve reset (daily history preserved)."))
+        self:Print(TrF(
+            "Session en cours réinitialisée pour |cffA3E635%s|r (historique journalier conservé — |cffF59E0BShift + Clic|r pour tout effacer).",
+            "Current session reset for |cffA3E635%s|r (daily history preserved — |cffF59E0BShift + Click|r to clear all).",
+            charName
+        ))
     end
-    if NS.UI and NS.UI.RefreshDashboard then
-        NS.UI:RefreshDashboard()
+
+    if NS.UI then
+        NS.UI:UpdateStatsBadge()
+        NS.UI:UpdateDEStatus()
+        NS.UI:UpdateDESessionCard()
+        if NS.UI.RefreshDashboard then
+            NS.UI:RefreshDashboard()
+        end
     end
 end
 
@@ -1646,7 +1864,14 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         end
     elseif event == "PLAYER_LOGIN" then
         Core:EnsureDB()
+        Core:TryMigrateLegacyCharData()
         Data:PreloadMaterials()
+        if NS.Selling and NS.Selling.LoadOwnedSnapshot then
+            NS.Selling:LoadOwnedSnapshot()
+        end
+        if NS.Disenchant and NS.Disenchant.EnsureSessionDB then
+            NS.Disenchant:EnsureSessionDB()
+        end
         if NS.UI then
             NS.UI:Initialize()
             if AuctionHouseFrame or AuctionFrame then

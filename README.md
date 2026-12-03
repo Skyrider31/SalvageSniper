@@ -1,6 +1,6 @@
 # SalvageSniper
 
-**SalvageSniper** is a World of Warcraft Classic Era addon designed for profitable enchanting flips—combining an Auction House sniper with customizable profit margins (0%–80%), *Arcane Salvager* Expected Value calculations, safe scroll-wheel disenchanting, fast material reselling, a **Profit & RNG Dashboard** with an interactive gold profit graph, and an integrated Guide & Tips popup.
+**SalvageSniper** is a World of Warcraft addon (built for **WoW Forever** and **Classic Era**) designed for profitable enchanting flips—combining an Auction House sniper with customizable profit margins (0%–80%), *Arcane Salvager* Expected Value calculations, safe scroll-wheel disenchanting, fast material reselling, a per-character **Profit & RNG Dashboard** with an interactive gold profit graph, and an integrated Guide & Tips popup.
 
 Fully bilingual (**English / French**) with automatic client detection and instant in-game switching.
 
@@ -11,7 +11,7 @@ Fully bilingual (**English / French**) with automatic client detection and insta
 - **Essence Arbitrage (3:1)** — Automatically evaluates Lesser ↔ Greater essence conversions so you always value and sell essences in their most profitable form.
 - **Safe Scroll-Wheel Disenchanting** — Dedicated **Disenchant** tab that queues eligible uncommon items from your bags and lets you disenchant safely using mouse-wheel binding, excluding non-disenchantable slots and protected items.
 - **Quick Selling with Anti-Bait Protection** — Dedicated **Selling** tab to post enchanting materials in one flow with automatic undercut pricing and conservative floor-price checks to guard against suspicious bait listings.
-- **Profit & RNG Dashboard** — Dedicated **Dashboard** tab featuring an interactive gold profit graph (Cumulative Gold curve, Daily Profit bars, and Theoretical EV vs Real Loot comparison), RNG luck meter, per-bracket profitability, and top looted materials across Session / 7d / 14d / 30d / All-Time windows.
+- **Profit & RNG Dashboard (Per-Character)** — Dedicated **Dashboard** tab featuring an interactive gold profit graph (Cumulative Gold curve, Daily Profit bars, and Theoretical EV vs Real Loot comparison), RNG luck meter, per-bracket profitability, and top looted materials across Session / 7d / 14d / 30d / All-Time windows—isolated per character so alts never mix stats.
 - **Dynamic Tooltips** — Hover over enchanting materials to see cached AH prices, over uncommon armor to view live Disenchant EV, or over the `EV (-5% AH)` column header for quick RNG & batch-size reminders.
 - **Built-in Guide & Tips Popup** — Click the **`?`** button in the title bar (or run `/ss guide`) to open a compact, bilingual reference covering EV/RNG variance, recommended batch sizes, and profit habits.
 
@@ -24,7 +24,8 @@ Open the **Dashboard** tab (or type `/ss stats` / `/ss dashboard`, or left-click
   - **Periods**: `Session` (live intraday curve), `7d`, `14d`, `30d`, or `All` (up to 90 days retained).
   - **Modes**: `Cumul. Gold` (cumulative profit curve), `Daily` (positive/negative net bars), and `EV vs Real` (side-by-side theoretical EV vs net disenchant loot).
 - **Bottom Analytics Breakdowns** — Per-bracket (`ilvl`) profitability ranking and Top Looted Materials valued at live AH prices (`-5%` AH cut).
-- **Reset Controls** — Click **`Reset`** in the Dashboard toolbar to clear the live session curve (keeps daily history), or **`Shift + Click`** to clear all daily history.
+- **Per-Character Isolation** — Dashboard history, Sniper counters, Disenchant session, active AH listings (`Selling`), and the *Arcane Salvager* timer are saved **per character** (`SalvageSniperCharDB`) and displayed with an active character badge in the Dashboard toolbar, while scanned AH material prices and settings stay shared account-wide (`SalvageSniperDB`).
+- **Reset Controls** — Click **`Reset`** in the Dashboard toolbar to reset the **current session** for the active character (session curve, session buys, and active DE session; preserves daily history), or **`Shift + Click`** to clear **all history** for the active character (session + daily history + lifetime totals) without affecting other characters or cached AH prices.
 
 ## Guide & Tips (EV, RNG & Batch Sizes)
 
@@ -66,6 +67,6 @@ Displayed EV is a **statistical average** (75% Dust, 20% Essence, 5% Shard + *Ar
 
 ## Installation
 
-1. Install via the **CurseForge** app, or extract the release `.zip` into your `World of Warcraft\_classic_era_\Interface\AddOns\` directory.
+1. Install via the **CurseForge** app, or extract the release `.zip` into your WoW `Interface\AddOns\` directory (e.g. `_classic_era_\Interface\AddOns\` or your WoW Forever `Interface\AddOns\` folder).
 2. Ensure the folder is named `SalvageSniper` and contains `SalvageSniper.toc`.
 3. Launch the game and type `/ss` to open the interface.

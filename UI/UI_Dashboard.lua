@@ -226,11 +226,11 @@ function UI:BuildDashboardTab(parent)
     self.dashTopBar = bar
 
     local periodDefs = {
-        { id = "SESSION", fr = "Session", en = "Session", w = 58 },
-        { id = "7D",      fr = "7j",      en = "7d",      w = 32 },
-        { id = "14D",     fr = "14j",     en = "14d",     w = 36 },
-        { id = "30D",     fr = "30j",     en = "30d",     w = 36 },
-        { id = "ALL",     fr = "Tout",    en = "All",     w = 40 },
+        { id = "SESSION", fr = "Session", en = "Session", w = 54 },
+        { id = "7D",      fr = "7j",      en = "7d",      w = 28 },
+        { id = "14D",     fr = "14j",     en = "14d",     w = 32 },
+        { id = "30D",     fr = "30j",     en = "30d",     w = 32 },
+        { id = "ALL",     fr = "Tout",    en = "All",     w = 38 },
     }
     local curX = 0
     for _, def in ipairs(periodDefs) do
@@ -246,14 +246,14 @@ function UI:BuildDashboardTab(parent)
     -- Separator dot/line
     local sep = bar:CreateTexture(nil, "ARTWORK")
     sep:SetSize(1, 18)
-    sep:SetPoint("LEFT", bar, "LEFT", curX + 4, 0)
+    sep:SetPoint("LEFT", bar, "LEFT", curX + 2, 0)
     sep:SetColorTexture(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
 
-    local modeX = curX + 12
+    local modeX = curX + 9
     local modeDefs = {
-        { id = "CUMUL",      fr = "Cumul PO",   en = "Cumul. Gold", w = 82 },
-        { id = "DAILY",      fr = "Par jour",   en = "Daily",       w = 68 },
-        { id = "EV_VS_REAL", fr = "EV vs Réel", en = "EV vs Real",  w = 82 },
+        { id = "CUMUL",      fr = "Cumul PO",   en = "Cumul. Gold", w = 76 },
+        { id = "DAILY",      fr = "Par jour",   en = "Daily",       w = 62 },
+        { id = "EV_VS_REAL", fr = "EV vs Réel", en = "EV vs Real",  w = 76 },
     }
     for _, def in ipairs(modeDefs) do
         local btn = self:BindText(CreateFlatButton(bar, def.w, 24, def.fr), def.fr, def.en)
@@ -266,14 +266,17 @@ function UI:BuildDashboardTab(parent)
     end
 
     -- Reset History Button (right aligned)
-    local resetBtn = self:BindText(CreateFlatButton(bar, 58, 24, "Reset"), "Reset", "Reset")
+    local resetBtn = self:BindText(CreateFlatButton(bar, 54, 24, "Reset"), "Reset", "Reset")
     resetBtn:SetPoint("RIGHT", bar, "RIGHT", 0, 0)
     resetBtn:SetStyle(COLORS.bg, COLORS.dangerFill, COLORS.border, COLORS.danger, COLORS.muted, COLORS.danger)
     resetBtn.onEnterTooltip = function(btn)
+        local charName = Core:GetCharacterName()
         GameTooltip:SetOwner(btn, "ANCHOR_TOP")
-        GameTooltip:AddLine(Tr("Réinitialiser l'historique", "Reset History"), COLORS.accent[1], COLORS.accent[2], COLORS.accent[3])
-        GameTooltip:AddLine(Tr("Clic gauche : efface la courbe de session (conserve l'historique journalier).", "Left-click: clears the session curve (keeps daily history)."), 0.85, 0.85, 0.85, true)
-        GameTooltip:AddLine(Tr("Shift + Clic : efface TOUT l'historique des profits.", "Shift + Click: clears ALL profit history."), 0.94, 0.27, 0.27, true)
+        GameTooltip:AddLine(TrF("Réinitialiser le bilan (%s)", "Reset Dashboard (%s)", charName), COLORS.accent[1], COLORS.accent[2], COLORS.accent[3])
+        GameTooltip:AddLine(Tr("Clic gauche : réinitialise uniquement la session en cours (conserve l'historique journalier).", "Left-click: resets current session only (keeps daily history)."), 0.85, 0.85, 0.85, true)
+        GameTooltip:AddLine(Tr("Shift + Clic : efface TOUT l'historique de ce personnage (session + tous les jours + cumul).", "Shift + Click: clears ALL history for this character (session + all days + lifetime)."), 0.94, 0.27, 0.27, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(Tr("N'affecte pas vos autres personnages ni les prix HV scannés.", "Does not affect your other characters or scanned AH prices."), 0.65, 0.69, 0.74, true)
         GameTooltip:Show()
     end
     resetBtn:SetScript("OnClick", function()
@@ -281,6 +284,36 @@ function UI:BuildDashboardTab(parent)
         Core:ResetHistory(clearAll)
     end)
     self.dashResetBtn = resetBtn
+
+    -- Active character badge (between mode buttons and Reset)
+    local charBadge = CreateFrame("Frame", nil, bar, BACKDROP_TEMPLATE)
+    charBadge:SetHeight(24)
+    charBadge:SetPoint("LEFT", bar, "LEFT", modeX + 4, 0)
+    charBadge:SetPoint("RIGHT", resetBtn, "LEFT", -6, 0)
+    ApplyDarkBackdrop(charBadge, COLORS.bg, COLORS.border)
+    charBadge:EnableMouse(true)
+
+    local charBadgeText = charBadge:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    charBadgeText:SetPoint("LEFT", 6, 0)
+    charBadgeText:SetPoint("RIGHT", -6, 0)
+    charBadgeText:SetJustifyH("CENTER")
+    charBadgeText:SetWordWrap(false)
+    charBadgeText:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
+    charBadge.text = charBadgeText
+
+    charBadge:SetScript("OnEnter", function(self)
+        self:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 0.75)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(TrF("Statistiques par personnage : %s", "Per-character stats: %s", Core:GetCharacterName()), COLORS.accent[1], COLORS.accent[2], COLORS.accent[3])
+        GameTooltip:AddLine(Tr("Le Bilan, les Ventes HV et la session DE sont isolés pour ce personnage.", "Dashboard, AH Sales and DE session are isolated to this character."), 0.85, 0.85, 0.85, true)
+        GameTooltip:AddLine(Tr("Les prix HV scannés et vos réglages restent partagés sur tout le compte.", "Scanned AH prices and settings remain shared across your account."), 0.65, 0.69, 0.74, true)
+        GameTooltip:Show()
+    end)
+    charBadge:SetScript("OnLeave", function(self)
+        self:SetBackdropBorderColor(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+        GameTooltip:Hide()
+    end)
+    self.dashCharBadge = charBadge
 
     -- ========================================================================
     -- 2. KPI Summary Cards Row (4 cards)
@@ -902,7 +935,9 @@ function UI:RenderDashboardGraph(summary)
     local padX = 12
     local usableW = math.max(40, plotW - (padX * 2))
     local colW = usableW / n
-    local labelStep = math.max(1, math.ceil(n / 8))
+    local lastCenterX = padX + ((n - 1) * colW) + (colW * 0.5)
+    local minLabelGap = 46
+    local lastLabelX = nil
 
     local prevX, prevY = nil, nil
 
@@ -920,12 +955,21 @@ function UI:RenderDashboardGraph(summary)
         col.hit:SetSize(math.max(6, colW), plotH - 2)
         col.hit:Show()
 
-        -- X-Axis tick label (spaced cleanly, always show first & last if room)
-        if (i == 1) or (i == n) or ((i - 1) % labelStep == 0 and (n - i) >= math.floor(labelStep * 0.6)) then
+        -- X-Axis tick label (pixel-clearance spaced so adjacent dates never overlap)
+        local showLabel = false
+        if i == 1 then
+            showLabel = true
+        elseif i == n then
+            showLabel = (not lastLabelX) or ((centerX - lastLabelX) >= 38)
+        elseif lastLabelX and (centerX - lastLabelX) >= minLabelGap and (lastCenterX - centerX) >= minLabelGap then
+            showLabel = true
+        end
+        if showLabel then
             col.xLbl:ClearAllPoints()
             col.xLbl:SetPoint("TOP", self.dashPlot, "BOTTOMLEFT", centerX, -5)
             col.xLbl:SetText(pt.label or "")
             col.xLbl:Show()
+            lastLabelX = centerX
         end
 
         if mode == "CUMUL" then
@@ -1025,6 +1069,9 @@ function UI:RefreshDashboard()
     end
 
     self:UpdateDashboardControls()
+    if self.dashCharBadge and self.dashCharBadge.text then
+        self.dashCharBadge.text:SetText("|cffA3E635•|r " .. Core:GetCharacterName())
+    end
 
     local period = self:GetDashboardPeriod()
     local summary = Core:GetHistorySummary(period)
@@ -1111,10 +1158,10 @@ function UI:RefreshDashboard()
         GameTooltip:AddDoubleLine(Tr("Jours actifs (période) :", "Active days (period):"), tostring(summary.activeDays or 0), 0.78, 0.81, 0.85, 1, 1, 1)
         GameTooltip:AddDoubleLine(Tr("Achats période :", "Period buys:"), tostring(summary.boughtCount or 0), 0.78, 0.81, 0.85, 1, 1, 1)
         GameTooltip:AddDoubleLine(Tr("Désenchantés période :", "Period disenchants:"), tostring(summary.deCount or 0), 0.78, 0.81, 0.85, 1, 1, 1)
-        local lt = Core.db and Core.db.stats
+        local lt = Core.charDB and Core.charDB.stats
         if lt and (lt.count or 0) > 0 then
             GameTooltip:AddLine(" ")
-            GameTooltip:AddDoubleLine(Tr("Achats cumulés (total) :", "Lifetime buys:"), tostring(lt.count), 0.65, 0.69, 0.74, 1, 1, 1)
+            GameTooltip:AddDoubleLine(TrF("Achats cumulés (%s) :", "Lifetime buys (%s):", Core:GetCharacterName()), tostring(lt.count), 0.65, 0.69, 0.74, 1, 1, 1)
             GameTooltip:AddDoubleLine(Tr("Profit Sniper cumulé :", "Lifetime Sniper profit:"), "|cffA3E635" .. Data:FormatMoney(lt.profit, true) .. "|r", 0.65, 0.69, 0.74, 1, 1, 1)
         end
         GameTooltip:Show()

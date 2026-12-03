@@ -1051,7 +1051,7 @@ function UI:UpdateStatsBadge()
         ))
         self.statsBadge:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 0.55)
     else
-        local totalCount = (Core.db and Core.db.stats and Core.db.stats.count) or 0
+        local totalCount = (Core.charDB and Core.charDB.stats and Core.charDB.stats.count) or 0
         if totalCount > 0 then
             self.statsBadgeText:SetText(TrF("Achetés : 0 |cff6B7280(total: %d)|r", "Bought: 0 |cff6B7280(total: %d)|r", totalCount))
         else

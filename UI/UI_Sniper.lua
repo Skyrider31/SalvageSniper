@@ -972,11 +972,11 @@ function UI:BuildFeedPanel(parent)
             end
         end
 
-        -- Persistent all-time totals
-        if Core.db and Core.db.stats then
-            local t = Core.db.stats
+        -- Persistent per-character all-time totals
+        if Core.charDB and Core.charDB.stats then
+            local t = Core.charDB.stats
             GameTooltip:AddLine(" ")
-            GameTooltip:AddLine(Tr("Cumul total (toutes sessions) :", "All-time totals:"), 0.80, 0.83, 0.88)
+            GameTooltip:AddLine(TrF("Cumul total (%s) :", "All-time totals (%s):", Core:GetCharacterName()), 0.80, 0.83, 0.88)
             GameTooltip:AddDoubleLine(
                 TrF("  %d objet%s", "  %d item%s", t.count or 0, (t.count or 0) > 1 and "s" or ""),
                 TrF("Dépensé %s | Profit |cffA3E635%s|r", "Spent %s | Profit |cffA3E635%s|r", Data:FormatMoney(t.spent or 0), Data:FormatMoney(t.profit or 0, true)),

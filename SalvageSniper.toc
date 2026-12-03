@@ -1,10 +1,13 @@
-## Interface: 11505
+## Interface: 16001, 120001, 120000, 120005, 11509, 11508, 11507, 11506, 11505
 ## Title: SalvageSniper
-## Notes: Sniper HV, Desenchantement Arcane Salvager et Ventes rapides
+## Notes: Sniper HV, Désenchantement Arcane Salvager et Ventes rapides (FR/EN)
+## Notes-enUS: AH Sniper, Arcane Salvager Disenchanting Helper & Fast Selling (EN/FR)
+## IconTexture: Interface\Icons\INV_Enchant_Disenchant
 ## Author: Robin
 ## Version: @project-version@
 ## X-Curse-Project-ID: 1846390
 ## SavedVariables: SalvageSniperDB
+## SavedVariablesPerCharacter: SalvageSniperCharDB
 
 Locale.lua
 Data.lua

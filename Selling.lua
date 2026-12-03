@@ -952,7 +952,8 @@ function Selling:RefreshOwnedMarketStatus()
         updatedAt = updatedAt,
     }
 
-    Core.db.ownedAuctions = {
+    local cdb = Core:EnsureCharDB()
+    cdb.ownedAuctions = {
         items = self.ownedItems,
         listings = self.ownedListings,
         totalListings = totalListings,
@@ -975,10 +976,10 @@ function Selling:RefreshOwnedMarketStatus()
     end
 end
 
---- Loads last persisted owned auctions snapshot (so totals stay visible away from AH).
+--- Loads last persisted owned auctions snapshot for this character (so totals stay visible away from AH).
 function Selling:LoadOwnedSnapshot()
-    Core:EnsureDB()
-    local saved = Core.db.ownedAuctions
+    local cdb = Core:EnsureCharDB()
+    local saved = cdb.ownedAuctions
     if type(saved) == "table" then
         self.ownedItems = saved.items or {}
         self.ownedListings = saved.listings or {}
@@ -1155,7 +1156,7 @@ function Selling:ParseOwnedAuctions()
 end
 
 function Selling:GetOwnedSummary()
-    if self.ownedStats.updatedAt == 0 and Core.db and Core.db.ownedAuctions and (Core.db.ownedAuctions.updatedAt or 0) > 0 then
+    if self.ownedStats.updatedAt == 0 and Core.charDB and Core.charDB.ownedAuctions and (Core.charDB.ownedAuctions.updatedAt or 0) > 0 then
         self:LoadOwnedSnapshot()
     end
     return self.ownedStats

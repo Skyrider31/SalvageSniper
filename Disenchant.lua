@@ -530,9 +530,9 @@ local function CountBagMaterials()
 end
 
 function Disenchant:EnsureSessionDB()
-    Core:EnsureDB()
-    if type(Core.db.deSession) ~= "table" then
-        Core.db.deSession = {
+    local cdb = Core:EnsureCharDB()
+    if type(cdb.deSession) ~= "table" then
+        cdb.deSession = {
             disenchanted = 0,
             loot = {},
             expectedEV = 0,
@@ -542,8 +542,8 @@ function Disenchant:EnsureSessionDB()
             startedAt = time(),
         }
     end
-    self.sessionDisenchanted = Core.db.deSession.disenchanted or 0
-    return Core.db.deSession
+    self.sessionDisenchanted = cdb.deSession.disenchanted or 0
+    return cdb.deSession
 end
 
 --- Detects enchanting materials gained in bags right after a Disenchant cast (catches
@@ -673,8 +673,8 @@ function Disenchant:GetSessionSummary()
 end
 
 function Disenchant:ResetSession()
-    Core:EnsureDB()
-    Core.db.deSession = {
+    local cdb = Core:EnsureCharDB()
+    cdb.deSession = {
         disenchanted = 0,
         loot = {},
         expectedEV = 0,
@@ -692,6 +692,9 @@ function Disenchant:ResetSession()
         NS.UI:UpdateDEStatus()
         NS.UI:UpdateDESessionCard()
         NS.UI:RefreshDisenchantList()
+        if NS.UI.RefreshDashboard then
+            NS.UI:RefreshDashboard()
+        end
     end
 end
 
