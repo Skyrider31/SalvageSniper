@@ -299,13 +299,14 @@ UI.CreateMinimalCheckbox = CreateMinimalCheckbox
 -- ============================================================================
 function UI:Initialize()
     Core:EnsureDB()
-    if self.isInitialized then
+    if self.isInitialized or self.isInitializing then
         return
     end
-    self.isInitialized = true
+    self.isInitializing = true
     InitScaledFonts()
 
     local f = CreateFrame("Frame", "SalvageSniperFrame", UIParent, BACKDROP_TEMPLATE)
+    f:Hide()
     f:SetSize(WINDOW_WIDTH, WINDOW_HEIGHT)
     f:SetFrameStrata("HIGH")
     f:SetClampedToScreen(true)
@@ -339,6 +340,9 @@ function UI:Initialize()
     end)
 
     f:SetScript("OnShow", function()
+        if not UI.isInitialized then
+            return
+        end
         if UI.activeTab == "DISENCHANT" then
             Scanner:ClearWheelBindings()
             if Selling then Selling:ClearWheelBindings() end
@@ -375,6 +379,9 @@ function UI:Initialize()
         end
     end)
     f:SetScript("OnHide", function()
+        if not UI.isInitialized then
+            return
+        end
         Scanner:ClearWheelBindings()
         if Disenchant then Disenchant:ClearWheelBindings() end
         if Selling then Selling:ClearWheelBindings() end
@@ -383,7 +390,6 @@ function UI:Initialize()
         end
     end)
 
-    f:Hide()
     self.mainFrame = f
 
     -- Allow closing with Escape key
@@ -437,6 +443,9 @@ function UI:Initialize()
     self:BuildMinimapButton()
     self:BuildSalvagerHUD()
     self:BuildHintFrame()
+
+    self.isInitializing = false
+    self.isInitialized = true
 
     -- Sync initial state from SavedVariables
     self:ApplyConfigCollapsedState()

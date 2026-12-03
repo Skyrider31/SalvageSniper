@@ -73,6 +73,24 @@ local function GetContainerItemCountAndIDCompat(bag, slot)
     return 0, nil
 end
 
+local function CountBagMaterials()
+    local counts = {}
+    local maxBag = NUM_BAG_SLOTS or 4
+    for bag = 0, maxBag do
+        local numSlots = GetContainerNumSlotsCompat(bag)
+        for slot = 1, numSlots do
+            local count, itemID = GetContainerItemCountAndIDCompat(bag, slot)
+            if count and count > 0 and itemID then
+                local mat = Data.MATERIALS_BY_ID[itemID]
+                if mat then
+                    counts[mat.key] = (counts[mat.key] or 0) + count
+                end
+            end
+        end
+    end
+    return counts
+end
+
 --- Retrieves localized Disenchant spell name (FR/EN compatible across 12.x and Classic Era).
 function Disenchant:GetDisenchantSpellName()
     if C_Spell and C_Spell.GetSpellName then
@@ -114,6 +132,7 @@ Disenchant.needsRescanOnCache = false
 Disenchant.lastBagMatCounts = nil     -- Baseline snapshot of enchanting mats in bags for DE loot delta
 Disenchant.deLootWindowUntil = 0      -- Active window after a DE cast to attribute bag mat gains
 Disenchant.activeDEItem = nil         -- Item currently being disenchanted (ev, sellPrice)
+Disenchant.pendingMailMats = {}       -- Enchanting mats actively being looted from mailbox (excluded from DE delta)
 
 -- ============================================================================
 -- Secure Action Button & Override Binding Management
@@ -511,22 +530,121 @@ end
 -- ============================================================================
 -- Disenchant Session Tracking (Real Looted Mats + Profit vs Material Spend)
 -- ============================================================================
-local function CountBagMaterials()
-    local counts = {}
-    local maxBag = NUM_BAG_SLOTS or 4
-    for bag = 0, maxBag do
-        local numSlots = GetContainerNumSlotsCompat(bag)
-        for slot = 1, numSlots do
-            local count, itemID = GetContainerItemCountAndIDCompat(bag, slot)
-            if count and count > 0 and itemID then
-                local mat = Data.MATERIALS_BY_ID[itemID]
-                if mat then
-                    counts[mat.key] = (counts[mat.key] or 0) + count
-                end
+local function GetInboxAttachmentMatAndCount(mailIndex, attachIndex)
+    if not mailIndex or not attachIndex then
+        return nil, 0, false
+    end
+    local hasAttachment = false
+    local itemID = nil
+    if GetInboxItemLink then
+        local link = GetInboxItemLink(mailIndex, attachIndex)
+        if link then
+            hasAttachment = true
+            itemID = tonumber(link:match("item:(%d+)"))
+        end
+    end
+    local count = nil
+    if GetInboxItem then
+        local name, r2, r3, r4 = GetInboxItem(mailIndex, attachIndex)
+        if name then
+            hasAttachment = true
+        end
+        -- Modern (1.14+ / 12.x): name, itemID, texture, count, quality, canUse
+        -- Legacy: name, texture, count, quality, canUse
+        if type(r2) == "number" and Data.MATERIALS_BY_ID[r2] then
+            itemID = itemID or r2
+            count = (type(r4) == "number" and r4 > 0) and r4 or 1
+        elseif type(r4) == "number" and r4 > 0 then
+            count = r4
+        elseif type(r3) == "number" and r3 > 0 then
+            count = r3
+        end
+    end
+    if not itemID then
+        return nil, 0, hasAttachment
+    end
+    local mat = Data.MATERIALS_BY_ID[itemID]
+    if not mat then
+        return nil, 0, hasAttachment
+    end
+    return mat.key, count or 1, true
+end
+
+local function RecordPendingMailMat(matKey, qty)
+    if not matKey or not qty or qty <= 0 then
+        return
+    end
+    Disenchant.pendingMailMats = Disenchant.pendingMailMats or {}
+    Disenchant.pendingMailMats[#Disenchant.pendingMailMats + 1] = {
+        matKey = matKey,
+        qty = qty,
+        expiresAt = GetTime() + 3.0,
+    }
+end
+
+local function ConsumePendingMailMats(pending, deltas, now)
+    if not pending or #pending == 0 then
+        return
+    end
+    local kept = {}
+    for i = 1, #pending do
+        local entry = pending[i]
+        if entry.expiresAt >= now and entry.qty > 0 then
+            local d = deltas[entry.matKey] or 0
+            if d > 0 then
+                local used = math.min(d, entry.qty)
+                deltas[entry.matKey] = d - used
+                entry.qty = entry.qty - used
+            end
+            if entry.qty > 0 then
+                kept[#kept + 1] = entry
             end
         end
     end
-    return counts
+    Disenchant.pendingMailMats = kept
+end
+
+-- Track enchanting materials explicitly taken from the mailbox so players can keep the
+-- mailbox open while disenchanting bought gear without counting returned mat auctions as DE loot.
+if hooksecurefunc then
+    if TakeInboxItem then
+        hooksecurefunc("TakeInboxItem", function(mailIndex, attachIndex)
+            if not mailIndex then
+                return
+            end
+            if attachIndex then
+                local matKey, qty = GetInboxAttachmentMatAndCount(mailIndex, attachIndex)
+                if matKey and qty > 0 then
+                    RecordPendingMailMat(matKey, qty)
+                end
+            else
+                local maxAttach = ATTACHMENTS_MAX_RECEIVE or 16
+                for idx = 1, maxAttach do
+                    local matKey, qty, hasAttachment = GetInboxAttachmentMatAndCount(mailIndex, idx)
+                    if hasAttachment then
+                        if matKey and qty > 0 then
+                            RecordPendingMailMat(matKey, qty)
+                        end
+                        break
+                    end
+                end
+            end
+        end)
+    end
+    if AutoLootMailItem then
+        hooksecurefunc("AutoLootMailItem", function(mailIndex)
+            if not mailIndex then
+                return
+            end
+            local maxAttach = ATTACHMENTS_MAX_RECEIVE or 16
+            for idx = 1, maxAttach do
+                local matKey, qty = GetInboxAttachmentMatAndCount(mailIndex, idx)
+                if matKey and qty > 0 then
+                    RecordPendingMailMat(matKey, qty)
+                end
+            end
+        end)
+    end
 end
 
 function Disenchant:EnsureSessionDB()
@@ -558,19 +676,29 @@ function Disenchant:CollectDELootDelta()
     local prev = self.lastBagMatCounts
     self.lastBagMatCounts = current
 
-    local inWindow = (GetTime() <= (self.deLootWindowUntil or 0))
-    local mailOpen = (MailFrame and MailFrame:IsShown()) and true or false
-    local bankOpen = (BankFrame and BankFrame:IsShown()) and true or false
-    if (not inWindow) or mailOpen or bankOpen then
-        return false
-    end
-
     local deltas = {}
+    local hasPositive = false
     for _, mat in ipairs(Data.MATERIALS) do
         local d = (current[mat.key] or 0) - (prev[mat.key] or 0)
         if d ~= 0 then
             deltas[mat.key] = d
+            if d > 0 then
+                hasPositive = true
+            end
         end
+    end
+
+    -- Subtract enchanting materials explicitly looted from the mailbox (e.g. returned auctions)
+    -- even outside the DE window so they are consumed immediately and never affect a later DE cast.
+    local now = GetTime()
+    if self.pendingMailMats and #self.pendingMailMats > 0 then
+        ConsumePendingMailMats(self.pendingMailMats, deltas, now)
+    end
+
+    local inWindow = (now <= (self.deLootWindowUntil or 0))
+    local bankOpen = (BankFrame and BankFrame:IsShown()) and true or false
+    if (not inWindow) or bankOpen or (not hasPositive) then
+        return false
     end
 
     -- Exclude manual essence combine/split (3 lesser <-> 1 greater) inside the DE window
@@ -686,6 +814,7 @@ function Disenchant:ResetSession()
     self.sessionDisenchanted = 0
     self.activeDEItem = nil
     self.deLootWindowUntil = 0
+    self.pendingMailMats = {}
     self.lastBagMatCounts = CountBagMaterials()
     Core:Print(Tr("Session de désenchantement réinitialisée.", "Disenchant session reset."))
     if NS.UI then
@@ -710,14 +839,15 @@ function Disenchant:OnBagUpdateDelayed()
 end
 
 function Disenchant:OnSpellcastStart(unit, _, spellID)
-    if unit ~= "player" then
+    if Core:IsSecretValue(unit) or unit ~= "player" then
+        return
+    end
+    if Core:IsSecretValue(spellID) then
         return
     end
     if spellID == DISENCHANT_SPELL_ID then
         self.isCasting = true
-        if not self.lastBagMatCounts then
-            self.lastBagMatCounts = CountBagMaterials()
-        end
+        self:CollectDELootDelta()
         -- Identify the item currently being disenchanted (locked slot first, fallback first checked)
         self.activeDEItem = nil
         for _, item in ipairs(self.items) do
@@ -739,7 +869,10 @@ function Disenchant:OnSpellcastStart(unit, _, spellID)
 end
 
 function Disenchant:OnSpellcastStop(unit, _, spellID)
-    if unit ~= "player" then
+    if Core:IsSecretValue(unit) or unit ~= "player" then
+        return
+    end
+    if Core:IsSecretValue(spellID) then
         return
     end
     if self.isCasting and (spellID == nil or spellID == DISENCHANT_SPELL_ID) then
@@ -756,7 +889,10 @@ function Disenchant:OnSpellcastStop(unit, _, spellID)
 end
 
 function Disenchant:OnSpellcastSucceeded(unit, _, spellID)
-    if unit ~= "player" then
+    if Core:IsSecretValue(unit) or unit ~= "player" then
+        return
+    end
+    if Core:IsSecretValue(spellID) then
         return
     end
     if spellID == DISENCHANT_SPELL_ID then

@@ -597,6 +597,23 @@ end
 -- ============================================================================
 -- Arcane Salvager 15-Minute Auto-Timer
 -- ============================================================================
+local function IsSecretValue(val)
+    if issecretvalue and issecretvalue(val) then
+        return true
+    end
+    if issecrettable and type(val) == "table" and issecrettable(val) then
+        return true
+    end
+    if canaccessvalue and not canaccessvalue(val) then
+        return true
+    end
+    return false
+end
+
+function Core:IsSecretValue(val)
+    return IsSecretValue(val)
+end
+
 local function GetSpellNameCompat(spellID)
     if not spellID then
         return nil
@@ -620,7 +637,7 @@ local function GetSpellNameCompat(spellID)
 end
 
 local function MatchesSalvagerName(name)
-    if type(name) ~= "string" or name == "" then
+    if IsSecretValue(name) or type(name) ~= "string" or name == "" then
         return false
     end
     local lower = name:lower()
@@ -636,7 +653,7 @@ end
 
 --- Checks dynamically whether a cast spellID corresponds to placing the Arcane Salvager.
 function Core:IsSalvagerPlacementSpell(spellID)
-    if not spellID then
+    if IsSecretValue(spellID) or not spellID then
         return false
     end
     if self.SALVAGER_SPELL_IDS[spellID] then
@@ -716,7 +733,10 @@ end
 
 --- Checks player spells & buffs for Arcane Salvager deployment.
 function Core:CheckSalvagerSpellCast(unit, spellID)
-    if unit ~= "player" then
+    if IsSecretValue(unit) or unit ~= "player" then
+        return
+    end
+    if IsSecretValue(spellID) or not spellID then
         return
     end
     if self:IsSalvagerPlacementSpell(spellID) then
@@ -730,33 +750,66 @@ function Core:CheckSalvagerAura()
         return
     end
 
+    -- Arcane Salvager is an out-of-combat enchanting station; never scan auras in combat
+    -- or when WoW 12.0+ secret aura restrictions are active.
+    if (InCombatLockdown and InCombatLockdown())
+        or (UnitAffectingCombat and UnitAffectingCombat("player")) then
+        return
+    end
+    if C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret() then
+        return
+    end
+
     if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
         for i = 1, 40 do
-            local aura = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
-            if not aura then
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok then
                 break
             end
-            if self.SALVAGER_SPELL_IDS[aura.spellId] or MatchesSalvagerName(aura.name) then
-                local dur = self.SALVAGER_DURATION
-                if aura.expirationTime and aura.expirationTime > 0 then
-                    local left = aura.expirationTime - GetTime()
-                    if left > 10 and left <= (self.SALVAGER_DURATION + 5) then
-                        dur = left
-                    end
+            if not IsSecretValue(aura) then
+                if not aura then
+                    break
                 end
-                self:StartSalvagerTimer(dur, Tr("buff détecté", "buff detected"))
-                return
+                local spellId = aura.spellId
+                local name = aura.name
+                local expTime = aura.expirationTime
+                local matched = false
+                if not IsSecretValue(spellId) and spellId and self.SALVAGER_SPELL_IDS[spellId] then
+                    matched = true
+                elseif not IsSecretValue(name) and name and MatchesSalvagerName(name) then
+                    matched = true
+                end
+                if matched then
+                    local dur = self.SALVAGER_DURATION
+                    if not IsSecretValue(expTime) and expTime and expTime > 0 then
+                        local left = expTime - GetTime()
+                        if left > 10 and left <= (self.SALVAGER_DURATION + 5) then
+                            dur = left
+                        end
+                    end
+                    self:StartSalvagerTimer(dur, Tr("buff détecté", "buff detected"))
+                    return
+                end
             end
         end
     elseif UnitBuff then
         for i = 1, 40 do
-            local name, _, _, _, _, expTime, _, _, _, spellId = UnitBuff("player", i)
-            if not name then
+            local ok, name, _, _, _, _, expTime, _, _, _, spellId = pcall(UnitBuff, "player", i)
+            if not ok then
                 break
             end
-            if self.SALVAGER_SPELL_IDS[spellId] or MatchesSalvagerName(name) then
+            if not IsSecretValue(name) and not name then
+                break
+            end
+            local matched = false
+            if not IsSecretValue(spellId) and spellId and self.SALVAGER_SPELL_IDS[spellId] then
+                matched = true
+            elseif not IsSecretValue(name) and name and MatchesSalvagerName(name) then
+                matched = true
+            end
+            if matched then
                 local dur = self.SALVAGER_DURATION
-                if expTime and expTime > 0 then
+                if not IsSecretValue(expTime) and expTime and expTime > 0 then
                     local left = expTime - GetTime()
                     if left > 10 and left <= (self.SALVAGER_DURATION + 5) then
                         dur = left
@@ -1851,6 +1904,16 @@ local function SafeRegisterEvent(frame, eventName)
     pcall(frame.RegisterEvent, frame, eventName)
 end
 
+local function SafeRegisterUnitEvent(frame, eventName, unit)
+    if frame.RegisterUnitEvent then
+        local ok = pcall(frame.RegisterUnitEvent, frame, eventName, unit)
+        if ok then
+            return
+        end
+    end
+    SafeRegisterEvent(frame, eventName)
+end
+
 -- Core universal events
 eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
@@ -1861,14 +1924,14 @@ SafeRegisterEvent(eventFrame, "PLAYER_REGEN_ENABLED")
 SafeRegisterEvent(eventFrame, "GET_ITEM_INFO_RECEIVED")
 SafeRegisterEvent(eventFrame, "ITEM_DATA_LOAD_RESULT")
 SafeRegisterEvent(eventFrame, "BAG_UPDATE_DELAYED")
-SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_START")
-SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_STOP")
-SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_INTERRUPTED")
-SafeRegisterEvent(eventFrame, "UNIT_SPELLCAST_SUCCEEDED")
+SafeRegisterUnitEvent(eventFrame, "UNIT_SPELLCAST_START", "player")
+SafeRegisterUnitEvent(eventFrame, "UNIT_SPELLCAST_STOP", "player")
+SafeRegisterUnitEvent(eventFrame, "UNIT_SPELLCAST_INTERRUPTED", "player")
+SafeRegisterUnitEvent(eventFrame, "UNIT_SPELLCAST_SUCCEEDED", "player")
 SafeRegisterEvent(eventFrame, "LOOT_OPENED")
 SafeRegisterEvent(eventFrame, "LOOT_CLOSED")
 SafeRegisterEvent(eventFrame, "MODIFIER_STATE_CHANGED")
-SafeRegisterEvent(eventFrame, "UNIT_AURA")
+SafeRegisterUnitEvent(eventFrame, "UNIT_AURA", "player")
 SafeRegisterEvent(eventFrame, "PLAYER_MONEY")
 SafeRegisterEvent(eventFrame, "CHAT_MSG_SYSTEM")
 
@@ -2040,7 +2103,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
             NS.Disenchant:OnSpellcastSucceeded(arg1, arg2, arg3)
         end
     elseif event == "UNIT_AURA" then
-        if arg1 == "player" then
+        if not IsSecretValue(arg1) and arg1 == "player" then
             Core:CheckSalvagerAura()
         end
     elseif event == "PLAYER_MONEY" then

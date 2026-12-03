@@ -1282,7 +1282,7 @@ function UI:ScrollFeed(delta)
 end
 
 function UI:RefreshFeed()
-    if not self.isInitialized then
+    if not self.isInitialized or not self.emptyText then
         return
     end
 
