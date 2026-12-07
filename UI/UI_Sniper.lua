@@ -269,7 +269,7 @@ function UI:BuildConfigPanel(parent)
     local toggleHeader = CreateFrame("Button", nil, container)
     toggleHeader:SetHeight(24)
     toggleHeader:SetPoint("TOPLEFT", 0, 0)
-    toggleHeader:SetPoint("TOPRIGHT", -176, 0)
+    toggleHeader:SetPoint("TOPRIGHT", -182, 0)
 
     local chevron = toggleHeader:CreateFontString(nil, "OVERLAY", FONT_TEXT)
     chevron:SetPoint("LEFT", 8, 0)
@@ -290,31 +290,46 @@ function UI:BuildConfigPanel(parent)
         UI:ApplyConfigCollapsedState()
     end)
 
-    -- Global Margin Stepper Widget: Marge : [-] [ 20 % ] [+]
-    -- Scrollable by 5% steps (0%..80%) + clickable - / + buttons
+    -- Global Margin Stepper + Direct Manual Input: Marge : [-] [ 20 % ] [+]
+    -- Click value to type any exact % (0..80), +/- or wheel for 5% steps (Shift for 1% steps)
     local marginWidget = CreateFrame("Frame", nil, container)
-    marginWidget:SetSize(168, 20)
+    marginWidget:SetSize(172, 20)
     marginWidget:SetPoint("TOPRIGHT", -6, -2)
     marginWidget:EnableMouse(true)
     marginWidget:EnableMouseWheel(true)
     self.marginWidget = marginWidget
 
+    local function GetMarginWheelOrClickStep()
+        return (IsShiftKeyDown and IsShiftKeyDown()) and 1 or Data.GLOBAL_MARGIN_STEP
+    end
+
     local function ShowMarginTooltip(owner)
         GameTooltip:SetOwner(owner, "ANCHOR_TOP")
         GameTooltip:SetText(TrF("Marge globale (%d %%)", "Global Margin (%d%%)", Core:GetGlobalMargin()), 0.64, 0.90, 0.21)
-        GameTooltip:AddLine(Tr("Molette de la souris ou +/- pour ajuster la marge par crans de 5 %.", "Mousewheel or +/- to adjust margin in 5% steps."), 0.8, 0.8, 0.8, true)
-        GameTooltip:AddLine(Tr("Plage : 0 % à 80 % — appliquée immédiatement à toutes les tranches.", "Range: 0% to 80% — applied immediately to all brackets."), 0.6, 0.63, 0.68, true)
+        GameTooltip:AddLine(Tr("Cliquez sur le nombre pour saisir une marge exacte (0 à 80 %) puis Entrée.", "Click the number to type an exact margin (0 to 80%) and press Enter."), 0.85, 0.88, 0.92, true)
+        GameTooltip:AddLine(Tr("Molette ou +/- : crans de 5 % (Shift + clic/molette : crans de 1 %).", "Mousewheel or +/-: 5% steps (Shift + click/wheel: 1% steps)."), 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine(Tr("Appliquée immédiatement à toutes les tranches.", "Applied immediately to all brackets."), 0.6, 0.63, 0.68, true)
         GameTooltip:Show()
+    end
+
+    local function StepMargin(dir, tooltipOwner)
+        if UI.marginEditBox and UI.marginEditBox:HasFocus() then
+            UI.marginEditBox:ClearFocus()
+        end
+        Core:AdjustGlobalMargin(dir, GetMarginWheelOrClickStep())
+        if GameTooltip:IsOwned(marginWidget)
+            or (UI.marginValueBox and GameTooltip:IsOwned(UI.marginValueBox))
+            or (UI.marginEditBox and GameTooltip:IsOwned(UI.marginEditBox))
+            or (tooltipOwner and GameTooltip:IsOwned(tooltipOwner)) then
+            ShowMarginTooltip(tooltipOwner or UI.marginValueBox or marginWidget)
+        end
     end
 
     marginWidget:SetScript("OnMouseWheel", function(_, delta)
         if delta > 0 then
-            Core:AdjustGlobalMargin(1)
+            StepMargin(1)
         elseif delta < 0 then
-            Core:AdjustGlobalMargin(-1)
-        end
-        if GameTooltip:IsOwned(marginWidget) or GameTooltip:IsOwned(UI.marginValueBox) then
-            ShowMarginTooltip(UI.marginValueBox or marginWidget)
+            StepMargin(-1)
         end
     end)
 
@@ -323,39 +338,96 @@ function UI:BuildConfigPanel(parent)
     plusBtn:SetStyle(COLORS.bg, COLORS.accentFill, COLORS.border, COLORS.accent, COLORS.text)
     plusBtn:EnableMouseWheel(true)
     plusBtn:SetScript("OnClick", function()
-        Core:AdjustGlobalMargin(1)
+        StepMargin(1, plusBtn)
     end)
     plusBtn:SetScript("OnMouseWheel", function(_, delta)
-        Core:AdjustGlobalMargin(delta > 0 and 1 or -1)
+        StepMargin(delta > 0 and 1 or -1, plusBtn)
     end)
     plusBtn.onEnterTooltip = ShowMarginTooltip
     self.marginPlusBtn = plusBtn
 
     local valueBox = CreateFrame("Frame", nil, marginWidget, BACKDROP_TEMPLATE)
-    valueBox:SetSize(50, 20)
+    valueBox:SetSize(52, 20)
     valueBox:SetPoint("RIGHT", plusBtn, "LEFT", -3, 0)
     ApplyDarkBackdrop(valueBox, COLORS.bg, COLORS.border)
     valueBox:EnableMouse(true)
     valueBox:EnableMouseWheel(true)
 
-    local valueText = valueBox:CreateFontString(nil, "OVERLAY", FONT_TEXT)
-    valueText:SetPoint("CENTER", 0, 0)
-    valueText:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
-    valueText:SetText("20 %")
-    self.marginValueBox = valueBox
-    self.marginValueText = valueText
+    local pctText = valueBox:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    pctText:SetPoint("RIGHT", -5, 0)
+    pctText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+    pctText:SetText("%")
 
+    local marginEditBox = CreateFrame("EditBox", nil, valueBox)
+    marginEditBox:SetPoint("TOPLEFT", 4, 0)
+    marginEditBox:SetPoint("BOTTOMRIGHT", pctText, "BOTTOMLEFT", -2, 0)
+    marginEditBox:SetAutoFocus(false)
+    marginEditBox:SetNumeric(true)
+    marginEditBox:SetMaxLetters(2)
+    marginEditBox:SetJustifyH("RIGHT")
+    marginEditBox:SetFontObject(FONT_TEXT)
+    marginEditBox:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+    marginEditBox:SetText("20")
+    marginEditBox:EnableMouseWheel(true)
+
+    self.marginValueBox = valueBox
+    self.marginEditBox = marginEditBox
+
+    local function CommitCustomMargin(editBox)
+        local raw = editBox:GetText() or ""
+        local parsed = tonumber(raw)
+        if parsed ~= nil then
+            Core:SetGlobalMargin(parsed, false)
+        end
+        UI:UpdateMarginControl()
+    end
+
+    marginEditBox:SetScript("OnEditFocusGained", function(self)
+        valueBox:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+        self:SetText(tostring(Core:GetGlobalMargin()))
+        self:HighlightText()
+    end)
+    marginEditBox:SetScript("OnEditFocusLost", function(self)
+        valueBox:SetBackdropBorderColor(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+        CommitCustomMargin(self)
+    end)
+    marginEditBox:SetScript("OnEnterPressed", function(self)
+        CommitCustomMargin(self)
+        self:ClearFocus()
+    end)
+    marginEditBox:SetScript("OnEscapePressed", function(self)
+        self:SetText(tostring(Core:GetGlobalMargin()))
+        self:ClearFocus()
+    end)
+    marginEditBox:SetScript("OnEnter", function()
+        valueBox:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+        ShowMarginTooltip(valueBox)
+    end)
+    marginEditBox:SetScript("OnLeave", function(self)
+        if not self:HasFocus() then
+            valueBox:SetBackdropBorderColor(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+        end
+        GameTooltip:Hide()
+    end)
+    marginEditBox:SetScript("OnMouseWheel", function(_, delta)
+        StepMargin(delta > 0 and 1 or -1, valueBox)
+    end)
+
+    valueBox:SetScript("OnMouseDown", function()
+        marginEditBox:SetFocus()
+    end)
     valueBox:SetScript("OnEnter", function(self)
         self:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
         ShowMarginTooltip(self)
     end)
     valueBox:SetScript("OnLeave", function(self)
-        self:SetBackdropBorderColor(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+        if not marginEditBox:HasFocus() then
+            self:SetBackdropBorderColor(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+        end
         GameTooltip:Hide()
     end)
     valueBox:SetScript("OnMouseWheel", function(self, delta)
-        Core:AdjustGlobalMargin(delta > 0 and 1 or -1)
-        ShowMarginTooltip(self)
+        StepMargin(delta > 0 and 1 or -1, self)
     end)
 
     local minusBtn = CreateFlatButton(marginWidget, 20, 20, "-")
@@ -363,10 +435,10 @@ function UI:BuildConfigPanel(parent)
     minusBtn:SetStyle(COLORS.bg, COLORS.accentFill, COLORS.border, COLORS.accent, COLORS.text)
     minusBtn:EnableMouseWheel(true)
     minusBtn:SetScript("OnClick", function()
-        Core:AdjustGlobalMargin(-1)
+        StepMargin(-1, minusBtn)
     end)
     minusBtn:SetScript("OnMouseWheel", function(_, delta)
-        Core:AdjustGlobalMargin(delta > 0 and 1 or -1)
+        StepMargin(delta > 0 and 1 or -1, minusBtn)
     end)
     minusBtn.onEnterTooltip = ShowMarginTooltip
     self.marginMinusBtn = minusBtn
@@ -521,11 +593,10 @@ function UI:BuildConfigPanel(parent)
 end
 
 function UI:UpdateMarginControl()
-    if not self.marginValueText then
-        return
-    end
     local margin = Core:GetGlobalMargin()
-    self.marginValueText:SetText(string.format("%d %%", margin))
+    if self.marginEditBox and not self.marginEditBox:HasFocus() then
+        self.marginEditBox:SetText(tostring(margin))
+    end
 
     if self.marginMinusBtn then
         if margin <= Data.GLOBAL_MARGIN_MIN then

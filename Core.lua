@@ -159,17 +159,17 @@ function Core:InitDB()
         db.brackets = {}
     end
 
-    -- Global margin (0%..80%, step 5%, default 20%)
+    -- Global margin (0%..80%, exact integer allowed, +/- steps by 5% or 1% with Shift, default 20%)
     if type(db.globalMargin) ~= "number" then
         db.globalMargin = Data.GLOBAL_MARGIN_DEFAULT
     else
-        local snapped = math.floor((db.globalMargin / Data.GLOBAL_MARGIN_STEP) + 0.5) * Data.GLOBAL_MARGIN_STEP
-        if snapped < Data.GLOBAL_MARGIN_MIN then
-            snapped = Data.GLOBAL_MARGIN_MIN
-        elseif snapped > Data.GLOBAL_MARGIN_MAX then
-            snapped = Data.GLOBAL_MARGIN_MAX
+        local clamped = math.floor(db.globalMargin + 0.5)
+        if clamped < Data.GLOBAL_MARGIN_MIN then
+            clamped = Data.GLOBAL_MARGIN_MIN
+        elseif clamped > Data.GLOBAL_MARGIN_MAX then
+            clamped = Data.GLOBAL_MARGIN_MAX
         end
-        db.globalMargin = snapped
+        db.globalMargin = clamped
     end
 
     for _, bracket in ipairs(Data.BRACKETS) do
@@ -199,6 +199,9 @@ function Core:InitDB()
     end
     if db.settings.autoScanMatsOnAH == nil then
         db.settings.autoScanMatsOnAH = true
+    end
+    if db.settings.autoOpenOnAH == nil then
+        db.settings.autoOpenOnAH = true
     end
     if db.settings.salvagerHudEnabled == nil then
         db.settings.salvagerHudEnabled = true
@@ -545,8 +548,11 @@ end
 
 function Core:SetGlobalMargin(newMargin, silent)
     self:EnsureDB()
-    local val = tonumber(newMargin) or Data.GLOBAL_MARGIN_DEFAULT
-    val = math.floor((val / Data.GLOBAL_MARGIN_STEP) + 0.5) * Data.GLOBAL_MARGIN_STEP
+    local val = tonumber(newMargin)
+    if not val then
+        return false
+    end
+    val = math.floor(val + 0.5)
     if val < Data.GLOBAL_MARGIN_MIN then
         val = Data.GLOBAL_MARGIN_MIN
     elseif val > Data.GLOBAL_MARGIN_MAX then
@@ -555,6 +561,9 @@ function Core:SetGlobalMargin(newMargin, silent)
 
     local prev = self.db.globalMargin
     if val == prev then
+        if NS.UI then
+            NS.UI:UpdateMarginControl()
+        end
         return false
     end
 
@@ -578,9 +587,10 @@ function Core:SetGlobalMargin(newMargin, silent)
     return true
 end
 
-function Core:AdjustGlobalMargin(deltaSteps)
+function Core:AdjustGlobalMargin(deltaSteps, stepSize)
     local current = self:GetGlobalMargin()
-    local step = (deltaSteps or 0) * Data.GLOBAL_MARGIN_STEP
+    local unitStep = stepSize or Data.GLOBAL_MARGIN_STEP
+    local step = (deltaSteps or 0) * unitStep
     return self:SetGlobalMargin(current + step, false)
 end
 
@@ -1817,6 +1827,16 @@ function Core:HandleSlashCommand(input)
         if NS.UI then
             NS.UI:UpdateControls()
         end
+    elseif cmd == "autoopen" then
+        if arg == "on" then
+            self.db.settings.autoOpenOnAH = true
+        elseif arg == "off" then
+            self.db.settings.autoOpenOnAH = false
+        else
+            self.db.settings.autoOpenOnAH = not self.db.settings.autoOpenOnAH
+        end
+        local stateStr = self.db.settings.autoOpenOnAH and Tr("|cffA3E635ACTIVÉE|r", "|cffA3E635ENABLED|r") or Tr("|cffEF4444DÉSACTIVÉE|r", "|cffEF4444DISABLED|r")
+        self:Print(Tr("Ouverture auto à l'HV : ", "Auto-open on AH open: ") .. stateStr)
     elseif cmd == "scan" or cmd == "compos" or cmd == "mats" then
         if NS.Scanner then
             NS.Scanner:StartMaterialScan()
@@ -1824,6 +1844,14 @@ function Core:HandleSlashCommand(input)
     elseif cmd == "start" then
         if NS.Scanner then
             NS.Scanner:StartSniper()
+        end
+    elseif cmd == "margin" or cmd == "marge" then
+        local num = tonumber(arg)
+        if num then
+            self:SetGlobalMargin(num, false)
+            self:Print(TrF("Marge globale réglée à |cffA3E635%d%%|r.", "Global margin set to |cffA3E635%d%%|r.", self:GetGlobalMargin()))
+        else
+            self:Print(TrF("Marge globale actuelle : |cffA3E635%d%%|r (usage : /ss margin 0..80).", "Current global margin: |cffA3E635%d%%|r (usage: /ss margin 0..80).", self:GetGlobalMargin()))
         end
     elseif cmd == "stop" then
         if NS.Scanner then
@@ -1900,7 +1928,9 @@ function Core:HandleSlashCommand(input)
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss hud [on|off]|r — Afficher/masquer le gros icône minuteur Salvateur en haut de l'écran", "  |cffA3E635/ss hud [on|off]|r — Show/hide the large Arcane Salvager HUD icon at the top of the screen"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss stats|r / |cffA3E635/ss resetstats [all]|r / |cffA3E635/ss resetde|r — Statistiques", "  |cffA3E635/ss stats|r / |cffA3E635/ss resetstats [all]|r / |cffA3E635/ss resetde|r — Stats & DE session"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss scan|r / |cffA3E635/ss start|r / |cffA3E635/ss stop|r — Scanner ou sniper l'HV", "  |cffA3E635/ss scan|r / |cffA3E635/ss start|r / |cffA3E635/ss stop|r — Scan mats or run sniper"))
+        DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss margin <0-80>|r — Régler la marge globale manuellement (ex: /ss margin 7)", "  |cffA3E635/ss margin <0-80>|r — Set exact global margin manually (e.g. /ss margin 7)"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss autoscan [on|off]|r — MAJ auto des prix composants à l'ouverture de l'HV", "  |cffA3E635/ss autoscan [on|off]|r — Auto-scan material prices on AH open"))
+        DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss autoopen [on|off]|r — Ouvrir automatiquement SalvageSniper à l'ouverture de l'HV", "  |cffA3E635/ss autoopen [on|off]|r — Auto-open SalvageSniper when opening the AH"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss reset|r — Réinitialiser la position de la fenêtre", "  |cffA3E635/ss reset|r — Reset window position"))
     else
         self:Print(Tr("Commande inconnue. Tapez |cffA3E635/ss help|r pour la liste des commandes.", "Unknown command. Type |cffA3E635/ss help|r for available commands."))
@@ -1967,6 +1997,10 @@ if Core.useModernAH then
     SafeRegisterEvent(eventFrame, "OWNED_AUCTIONS_UPDATED")
     SafeRegisterEvent(eventFrame, "AUCTION_CANCELED")
     SafeRegisterEvent(eventFrame, "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION")
+    SafeRegisterEvent(eventFrame, "COMMODITY_PRICE_UPDATED")
+    SafeRegisterEvent(eventFrame, "COMMODITY_PRICE_UNAVAILABLE")
+    SafeRegisterEvent(eventFrame, "COMMODITY_PURCHASE_SUCCEEDED")
+    SafeRegisterEvent(eventFrame, "COMMODITY_PURCHASE_FAILED")
 else
     -- Legacy Classic Era AH events
     SafeRegisterEvent(eventFrame, "AUCTION_ITEM_LIST_UPDATE")
@@ -2076,6 +2110,22 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     elseif event == "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" then
         if NS.Scanner then
             NS.Scanner:OnModernAuctionNotification(arg1, arg2)
+        end
+    elseif event == "COMMODITY_PRICE_UPDATED" then
+        if NS.Scanner and NS.Scanner.OnCommodityPriceUpdated then
+            NS.Scanner:OnCommodityPriceUpdated(arg1, arg2)
+        end
+    elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
+        if NS.Scanner and NS.Scanner.OnCommodityPriceUnavailable then
+            NS.Scanner:OnCommodityPriceUnavailable()
+        end
+    elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
+        if NS.Scanner and NS.Scanner.OnCommodityPurchaseSucceeded then
+            NS.Scanner:OnCommodityPurchaseSucceeded()
+        end
+    elseif event == "COMMODITY_PURCHASE_FAILED" then
+        if NS.Scanner and NS.Scanner.OnCommodityPurchaseFailed then
+            NS.Scanner:OnCommodityPurchaseFailed()
         end
     elseif event == "CHAT_MSG_SYSTEM" then
         if NS.Scanner then

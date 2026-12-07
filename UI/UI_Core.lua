@@ -56,6 +56,7 @@ function UI:ApplyLanguage()
     self:UpdateWheelFooter()
     self:UpdateStatsBadge()
     self:UpdateSalvagerTimer()
+    self:UpdateBuySalvagerButton()
     self:UpdateTimestamp()
     self:RefreshConfigPanel()
     self:RefreshEssenceHintBox()
@@ -458,6 +459,7 @@ function UI:Initialize()
     self:UpdateWheelFooter()
     self:UpdateStatsBadge()
     self:UpdateSalvagerTimer()
+    self:UpdateBuySalvagerButton()
     self:UpdateStatus(Scanner.statusText)
     self:RefreshFeed()
     self:UpdateDEControls()
@@ -725,10 +727,13 @@ function UI:UpdateSalvagerHUDPosition()
 end
 
 function UI:RefreshSalvagerHUDIcon()
-    if not self.salvagerHUD or not self.salvagerHUD.icon then
-        return
+    local tex = ResolveSalvagerIconTexture()
+    if self.salvagerHUD and self.salvagerHUD.icon then
+        self.salvagerHUD.icon:SetTexture(tex)
     end
-    self.salvagerHUD.icon:SetTexture(ResolveSalvagerIconTexture())
+    if self.buySalvagerIcon then
+        self.buySalvagerIcon:SetTexture(tex)
+    end
 end
 
 function UI:BuildSalvagerHUD()
@@ -945,8 +950,8 @@ function UI:BuildTitleBar(parent)
     title:SetText("|cffA3E635Salvage|r|cffF3F4F6Sniper|r")
 
     -- Live 15-minute Arcane Salvager countdown pill (auto-starts when deployed)
-    local timerBtn = CreateFlatButton(header, 126, 22, Tr("Salvateur --:--", "Salvager --:--"))
-    timerBtn:SetPoint("LEFT", title, "RIGHT", 10, 0)
+    local timerBtn = CreateFlatButton(header, 108, 22, Tr("Salvateur --:--", "Salvager --:--"))
+    timerBtn:SetPoint("LEFT", title, "RIGHT", 8, 0)
     timerBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     timerBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.dim)
     timerBtn.onEnterTooltip = function(self)
@@ -972,6 +977,69 @@ function UI:BuildTitleBar(parent)
         end
     end)
     self.salvagerTimerBtn = timerBtn
+
+    -- 1-Click Buy Arcane Salvager at AH button (right next to the timer pill)
+    local buySalvagerBtn = CreateFlatButton(header, 84, 22, "+1 HV")
+    buySalvagerBtn:SetPoint("LEFT", timerBtn, "RIGHT", 4, 0)
+    buySalvagerBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    buySalvagerBtn:SetStyle(COLORS.bg, COLORS.accentFill, COLORS.border, COLORS.accent, COLORS.muted)
+
+    local buySalvIcon = buySalvagerBtn:CreateTexture(nil, "ARTWORK")
+    buySalvIcon:SetSize(14, 14)
+    buySalvIcon:SetPoint("LEFT", 4, 0)
+    buySalvIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    buySalvIcon:SetTexture(ResolveSalvagerIconTexture())
+    self.buySalvagerIcon = buySalvIcon
+
+    buySalvagerBtn.label:ClearAllPoints()
+    buySalvagerBtn.label:SetPoint("LEFT", buySalvIcon, "RIGHT", 3, 0)
+    buySalvagerBtn.label:SetPoint("RIGHT", -3, 0)
+    buySalvagerBtn.label:SetJustifyH("CENTER")
+
+    buySalvagerBtn.onEnterTooltip = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(Tr("Acheter 1x Récupérateur arcanique (HV)", "Buy 1x Arcane Salvager (AH)"), 0.64, 0.90, 0.21)
+        local ownedCount = 0
+        if C_Item and C_Item.GetItemCount then
+            ownedCount = C_Item.GetItemCount(Core.SALVAGER_ITEM_ID, false, false, false) or 0
+        elseif GetItemCount then
+            ownedCount = GetItemCount(Core.SALVAGER_ITEM_ID) or 0
+        end
+        GameTooltip:AddDoubleLine(Tr("En sacs :", "In bags:"), tostring(ownedCount), 0.78, 0.81, 0.85, 1, 1, 1)
+
+        local st = Scanner and Scanner.salvagerAH
+        if st and st.price and st.price > 0 and st.available then
+            GameTooltip:AddDoubleLine(Tr("Prix min HV :", "Lowest AH price:"), Data:FormatMoney(st.price), 0.78, 0.81, 0.85, 0.64, 0.90, 0.21)
+            if (st.totalQty or 0) > 0 then
+                GameTooltip:AddDoubleLine(Tr("Stock HV :", "AH stock:"), tostring(st.totalQty), 0.78, 0.81, 0.85, 0.9, 0.9, 0.9)
+            end
+        elseif Core:IsAHOpen() then
+            GameTooltip:AddLine(Tr("Prix HV en attente — cliquez pour chercher/acheter.", "AH price pending — click to search/buy."), 0.8, 0.8, 0.8, true)
+        else
+            GameTooltip:AddLine(Tr("Ouvrez l'Hôtel des Ventes pour acheter un Récupérateur arcanique.", "Open the Auction House to buy an Arcane Salvager."), 0.75, 0.78, 0.82, true)
+        end
+
+        GameTooltip:AddLine(" ")
+        if st and st.state == "CONFIRM_COMMODITY" then
+            GameTooltip:AddLine(Tr("|cffA3E635Clic gauche : confirmer l'achat|r  |  Clic droit : annuler", "|cffA3E635Left-click: confirm purchase|r  |  Right-click: cancel"), 0.85, 0.88, 0.92)
+        else
+            GameTooltip:AddLine(Tr("Clic gauche : acheter 1 à l'HV  |  Clic droit : actualiser le prix", "Left-click: buy 1 at AH  |  Right-click: refresh price"), 0.55, 0.58, 0.64)
+        end
+        GameTooltip:Show()
+    end
+    buySalvagerBtn:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then
+            if Scanner.salvagerAH and (Scanner.salvagerAH.state == "CONFIRM_COMMODITY" or Scanner.salvagerAH.state == "WAITING_PRICE") then
+                Scanner:CancelSalvagerPurchase()
+                Core:Print(Tr("Achat du Récupérateur arcanique annulé.", "Arcane Salvager purchase canceled."))
+            else
+                Scanner:QuerySalvagerAH(true)
+            end
+        else
+            Scanner:BuyArcaneSalvager()
+        end
+    end)
+    self.buySalvagerBtn = buySalvagerBtn
 
     -- Close button
     local closeBtn = CreateFlatButton(header, 24, 22, "×")
@@ -1301,6 +1369,40 @@ function UI:UpdateSalvagerTimer()
     self:UpdateMinimapBadge()
 end
 
+function UI:UpdateBuySalvagerButton()
+    local btn = self.buySalvagerBtn
+    if not btn then
+        return
+    end
+    local st = Scanner and Scanner.salvagerAH
+    local ahOpen = Core:IsAHOpen()
+
+    if not ahOpen then
+        btn.label:SetText(Tr("+1 HV", "+1 AH"))
+        btn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
+        return
+    end
+
+    if st and st.state == "CONFIRM_COMMODITY" then
+        local p = st.pendingTotalPrice or st.price
+        if p and p > 0 then
+            btn.label:SetText("OK " .. Data:FormatMoney(p))
+        else
+            btn.label:SetText(Tr("Conf. ?", "Confirm"))
+        end
+        btn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+    elseif st and (st.state == "WAITING_PRICE" or st.state == "CONFIRMING" or st.state == "SEARCHING") then
+        btn.label:SetText("...")
+        btn:SetStyle(COLORS.amberFill, COLORS.amberFill, COLORS.amber, COLORS.amber, COLORS.amber)
+    elseif st and st.available and st.price and st.price > 0 then
+        btn.label:SetText(Data:FormatMoney(st.price))
+        btn:SetStyle(COLORS.bg, COLORS.accentFill, COLORS.accent, COLORS.accent, COLORS.text)
+    else
+        btn.label:SetText(Tr("+1 HV", "+1 AH"))
+        btn:SetStyle(COLORS.bg, COLORS.accentFill, COLORS.border, COLORS.accent, COLORS.text)
+    end
+end
+
 function UI:UpdateStatsBadge()
     if not self.statsBadge or not self.statsBadgeText then
         return
@@ -1497,17 +1599,37 @@ function UI:OnAuctionHouseShow()
     self:RefreshEssenceHintBox()
     self:UpdateControls()
     self:UpdateWheelFooter()
+    self:UpdateBuySalvagerButton()
     if Selling then
         Selling:ScanBags()
     end
     self:UpdateSellControls()
     self:UpdateSellFooter()
     self:RefreshSellingList()
+
+    -- Auto-open SalvageSniper when opening the Auction House
+    if Core.db and Core.db.settings and Core.db.settings.autoOpenOnAH ~= false and self.mainFrame then
+        if not self.mainFrame:IsShown() then
+            local targetTab
+            if self.activeTab == "SELLING" or self.activeTab == "DASHBOARD" then
+                targetTab = self.activeTab
+            else
+                targetTab = "SNIPER"
+            end
+            self:UpdateMarginControl()
+            self:UpdateStatsBadge()
+            self:UpdateSalvagerTimer()
+            self:RefreshFeed()
+            self:SelectTab(targetTab)
+            self.mainFrame:Show()
+        end
+    end
 end
 
 function UI:OnAuctionHouseClosed()
     self:UpdateControls()
     self:UpdateWheelFooter()
+    self:UpdateBuySalvagerButton()
     self:UpdateSellControls()
     self:UpdateSellFooter()
     self:RefreshSellingList()

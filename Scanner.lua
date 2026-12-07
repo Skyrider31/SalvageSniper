@@ -20,7 +20,8 @@ local MAX_PAGE_REPARSES    = 2     -- Max re-parses per legacy sniper page
 local MAX_MAT_PAGES_FOUND  = 3     -- Max pages to scan per material once buyout found (legacy)
 local MAX_MAT_PAGES_EMPTY  = 8     -- Max pages to scan per material if bid-only (legacy)
 local PAGE_STEP_DELAY      = 0.20  -- Small breathing delay between legacy queries
-local BID_PRIORITY_YIELD   = 0.45  -- Pause background detail queries briefly right after a user PlaceBid
+local BUY_PRIORITY_YIELD   = 2.50  -- Pause background sniper queries while user is clicking/scrolling to buy
+local DETAIL_DELAY_WITH_DEALS = 0.25 -- Gentle pacing once deals are live so AH throttle stays open for instant buys
 local THROTTLE_DROP_RETRY  = 0.35  -- Fast retry delay if AH server drops a throttled query
 local CYCLE_RESTART_DELAY  = 4.00  -- Visible countdown (seconds) before starting next loop pass
 local MAX_BROWSE_RESULTS   = 1500  -- Safety cap for modern browse pagination
@@ -38,6 +39,18 @@ Scanner.pendingQuery = nil
 Scanner.nextQueryTime = 0
 Scanner.currentQuerySeq = 0
 Scanner.pendingAutoMatScanAt = 0
+Scanner.pendingSalvagerQueryAt = 0
+Scanner.salvagerAH = {
+    state = "IDLE",          -- "IDLE", "SEARCHING", "WAITING_PRICE", "CONFIRM_COMMODITY", "CONFIRMING"
+    price = nil,
+    totalQty = 0,
+    available = false,
+    isCommodity = nil,       -- true = stackable commodity, false = individual item (1-click PlaceBid)
+    auctionID = nil,
+    pendingTotalPrice = nil,
+    confirmExpiresAt = 0,
+    fetchedAt = 0,
+}
 
 -- Pass / Cycle telemetry for clear UI feedback (start, progress, end, nothing found)
 Scanner.cycleCount = 0
@@ -85,6 +98,7 @@ Scanner.alertedKeys = {}           -- Set of deal keys already alerted with Play
 Scanner.pendingListIndices = {}    -- [listIndex] = expireTime (legacy AH)
 Scanner.pendingPurchases = {}      -- FIFO queue of sent bids awaiting server confirmation
 Scanner.lastBidSentAt = 0          -- Throttle guard to prevent dropped bids during rapid scroll
+Scanner.buyPriorityUntil = 0       -- Pause background sniper queries until this timestamp so PlaceBid always wins AH throttle
 Scanner.receivedModernWonEvent = false -- Prevents any double-confirm between formatted notification and CHAT_MSG_SYSTEM
 
 -- Mousewheel fast-buy binding state (TSM / Forever Forge style)
@@ -145,7 +159,7 @@ function Scanner:IsWheelModeEligible()
     if not Core:IsAHOpen() then
         return false
     end
-    if self.mode ~= "SNIPER" and self.mode ~= "PAUSED" then
+    if self.mode ~= "SNIPER" and self.mode ~= "PAUSED" and not (self.mode == "IDLE" and #self.deals > 0) then
         return false
     end
     if not (NS.UI and NS.UI.mainFrame and NS.UI.mainFrame:IsShown()) then
@@ -319,6 +333,9 @@ function Scanner:RemoveDealByKey(key)
             break
         end
     end
+    if self.mode == "IDLE" and #self.deals == 0 then
+        self:UpdateWheelBindings()
+    end
     if NS.UI then
         NS.UI:RefreshFeed()
     end
@@ -328,6 +345,9 @@ function Scanner:ClearDeals()
     self.deals = {}
     self.alertedKeys = {}
     self.pendingAuctionIDs = {}
+    if self.mode == "IDLE" then
+        self:UpdateWheelBindings()
+    end
     if NS.UI then
         NS.UI:RefreshFeed()
     end
@@ -386,12 +406,22 @@ function Scanner:OnAuctionHouseShow()
         self:SetStatus(Tr("HV ouvert — MAJ auto des composants...", "AH open — Auto-scanning materials..."), "", 0)
     else
         self:SetStatus(Tr("Prêt — Connecté à l'Hôtel des Ventes", "Ready — Connected to Auction House"), "", 0)
+        if Core.useModernAH then
+            self.pendingSalvagerQueryAt = GetTime() + 0.65
+        end
     end
     self:NotifyStateChanged()
 end
 
 function Scanner:OnAuctionHouseClosed()
     self.pendingAutoMatScanAt = 0
+    self.pendingSalvagerQueryAt = 0
+    if self.salvagerAH then
+        self.salvagerAH.state = "IDLE"
+        self.salvagerAH.auctionID = nil
+        self.salvagerAH.pendingTotalPrice = nil
+        self.salvagerAH.confirmExpiresAt = 0
+    end
     self.pendingQuery = nil
     self.awaitingResponse = false
     self.pendingReparse = false
@@ -402,6 +432,7 @@ function Scanner:OnAuctionHouseClosed()
     self.waitingNextCycleUntil = 0
     self.pendingListIndices = {}
     self.pendingAuctionIDs = {}
+    self.buyPriorityUntil = 0
     self.mode = "IDLE"
     self:ClearWheelBindings()
     for _, deal in ipairs(self.deals) do
@@ -425,7 +456,7 @@ function Scanner:StopAll(reason)
     self.modernCandidateQueue = {}
     self.waitingNextCycleUntil = 0
     self.mode = "IDLE"
-    self:ClearWheelBindings()
+    self:UpdateWheelBindings()
     self:SetStatus(reason or (Core:IsAHOpen() and Tr("Arrêté — Prêt", "Stopped — Ready") or Tr("Hôtel des Ventes fermé", "Auction House closed")), "", 0)
     self:NotifyStateChanged()
 end
@@ -505,10 +536,10 @@ function Scanner:DispatchModernQuery(query)
     if not Core:IsAHOpen() or not C_AuctionHouse then
         return false
     end
-    if query and query.kind == "SNIPER_DETAIL" then
-        local bidCooldownUntil = (self.lastBidSentAt or 0) + BID_PRIORITY_YIELD
-        if GetTime() < bidCooldownUntil then
-            self.nextQueryTime = math.max(self.nextQueryTime or 0, bidCooldownUntil)
+    if query and (query.kind == "SNIPER_DETAIL" or query.kind == "SNIPER_MORE" or query.kind == "SNIPER_BROWSE") then
+        local yieldUntil = math.max(self.buyPriorityUntil or 0, (self.lastBidSentAt or 0) + BUY_PRIORITY_YIELD)
+        if GetTime() < yieldUntil then
+            self.nextQueryTime = math.max(self.nextQueryTime or 0, yieldUntil)
             return false
         end
     end
@@ -615,6 +646,11 @@ function Scanner:StartModernMaterialScan()
             itemKeys[#itemKeys + 1] = C_AuctionHouse.MakeItemKey(mat.itemID)
             seenIDs[mat.itemID] = true
         end
+        -- Also include Arcane Salvager so its live AH price appears on the 1-click buy button
+        if Core.SALVAGER_ITEM_ID and not seenIDs[Core.SALVAGER_ITEM_ID] then
+            itemKeys[#itemKeys + 1] = C_AuctionHouse.MakeItemKey(Core.SALVAGER_ITEM_ID)
+            seenIDs[Core.SALVAGER_ITEM_ID] = true
+        end
         -- Also include any active player-owned auction items so undercut status is fresh for ALL listings
         if NS.Selling and type(NS.Selling.ownedListings) == "table" then
             for _, listing in ipairs(NS.Selling.ownedListings) do
@@ -703,6 +739,23 @@ function Scanner:FinalizeModernMaterialScan()
     end
 
     Core.db.lastMaterialsScan = now
+    -- Update Arcane Salvager live AH snapshot from the browse batch
+    if Core.SALVAGER_ITEM_ID and self.salvagerAH then
+        local salvPrice = self.modernMatFound[Core.SALVAGER_ITEM_ID]
+        local salvQty = (self.modernMatTotalQty and self.modernMatTotalQty[Core.SALVAGER_ITEM_ID]) or 0
+        if salvPrice and salvPrice > 0 then
+            self.salvagerAH.price = math.floor(salvPrice + 0.5)
+            self.salvagerAH.totalQty = salvQty
+            self.salvagerAH.available = true
+            self.salvagerAH.fetchedAt = GetTime()
+        else
+            self.salvagerAH.available = false
+            self.salvagerAH.totalQty = 0
+        end
+        -- Schedule a quick detail query while idle so non-commodity auctionID is ready for 1-click PlaceBid
+        self.pendingSalvagerQueryAt = GetTime() + 0.50
+    end
+
     self.mode = "IDLE"
     self.modernAction = nil
     self.pendingQuery = nil
@@ -711,6 +764,10 @@ function Scanner:FinalizeModernMaterialScan()
     local totalMats = #Data.MATERIALS
     self:SetStatus(TrF("MAJ Compos terminée (%d/%d trouvés) — Prêt", "Mat scan complete (%d/%d found) — Ready", foundCount, totalMats), "OK", 1)
     Core:Print(TrF("Prix des composants mis à jour (%d/%d disponibles à l'HV).", "Material prices updated (%d/%d available on AH).", foundCount, totalMats))
+
+    if NS.UI and NS.UI.UpdateBuySalvagerButton then
+        NS.UI:UpdateBuySalvagerButton()
+    end
 
     if Core.db.settings.debugMode then
         Core:PrintDebugReport()
@@ -732,6 +789,9 @@ function Scanner:FinalizeModernMaterialScan()
 end
 
 function Scanner:OnModernCommoditySearchUpdated(itemID)
+    if itemID and itemID == Core.SALVAGER_ITEM_ID then
+        self:HandleSalvagerCommodityResults(itemID)
+    end
     if self.mode ~= "MATERIALS" or self.modernAction ~= "MATS_SINGLE" then
         return
     end
@@ -910,8 +970,15 @@ function Scanner:QueueNextModernCandidateDetail()
         kind = "SNIPER_DETAIL",
         itemKey = cand.itemKey,
     }
-    self.nextQueryTime = 0
-    self:ScheduleImmediateModernDispatch()
+    local now = GetTime()
+    if #self.deals > 0 then
+        -- Gentle pacing while unbought deals are already visible so Blizzard's AH throttle
+        -- bucket stays open for instant PlaceBid clicks/scrolls.
+        self.nextQueryTime = math.max(now + DETAIL_DELAY_WITH_DEALS, self.buyPriorityUntil or 0)
+    else
+        self.nextQueryTime = self.buyPriorityUntil or 0
+        self:ScheduleImmediateModernDispatch()
+    end
 end
 
 function Scanner:FinalizeModernBracketDeals(bracket)
@@ -1148,6 +1215,9 @@ function Scanner:OnModernBrowseResultsUpdated(isAdded, addedResults)
 end
 
 function Scanner:OnModernItemSearchUpdated(eventItemKey)
+    if eventItemKey and eventItemKey.itemID == Core.SALVAGER_ITEM_ID then
+        self:HandleSalvagerItemResults(eventItemKey)
+    end
     if self.mode ~= "SNIPER" or self.modernAction ~= "SNIPER_DETAIL" or not self.awaitingResponse then
         return
     end
@@ -2139,6 +2209,305 @@ function Scanner:OnModernThrottleDropped()
     end
 end
 
+-- ============================================================================
+-- Arcane Salvager 1-Click AH Purchase (Modern Commodity & Item Support)
+-- ============================================================================
+function Scanner:QuerySalvagerAH(forceEvenIfBusy)
+    if not Core.useModernAH or not Core:IsAHOpen() or not C_AuctionHouse or not C_AuctionHouse.MakeItemKey then
+        return false
+    end
+    if (not forceEvenIfBusy) and (self.mode ~= "IDLE" or self.awaitingResponse) then
+        return false
+    end
+    if not IsModernThrottleReady() then
+        self.pendingSalvagerQueryAt = GetTime() + 0.40
+        return false
+    end
+    local itemKey = C_AuctionHouse.MakeItemKey(Core.SALVAGER_ITEM_ID)
+    if self.salvagerAH and self.salvagerAH.state == "IDLE" then
+        self.salvagerAH.state = "SEARCHING"
+    end
+    C_AuctionHouse.SendSearchQuery(itemKey, MakePriceSort(true), false)
+    if NS.UI and NS.UI.UpdateBuySalvagerButton then
+        NS.UI:UpdateBuySalvagerButton()
+    end
+    return true
+end
+
+function Scanner:HandleSalvagerCommodityResults(itemID)
+    local st = self.salvagerAH
+    if not st or not C_AuctionHouse then
+        return
+    end
+    st.isCommodity = true
+    st.auctionID = nil
+    st.fetchedAt = GetTime()
+
+    local num = C_AuctionHouse.GetNumCommoditySearchResults and (C_AuctionHouse.GetNumCommoditySearchResults(itemID) or 0) or 0
+    local bestPrice = nil
+    local totalQty = 0
+    for i = 1, num do
+        local info = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
+        if info and info.unitPrice and info.unitPrice > 0 and (info.quantity or 0) > 0 then
+            totalQty = totalQty + info.quantity
+            if not bestPrice or info.unitPrice < bestPrice then
+                bestPrice = info.unitPrice
+            end
+        end
+    end
+
+    if bestPrice then
+        st.price = bestPrice
+        st.totalQty = totalQty
+        st.available = true
+    else
+        st.available = false
+        st.totalQty = 0
+    end
+    if st.state == "SEARCHING" then
+        st.state = "IDLE"
+    end
+    if NS.UI and NS.UI.UpdateBuySalvagerButton then
+        NS.UI:UpdateBuySalvagerButton()
+    end
+end
+
+function Scanner:HandleSalvagerItemResults(itemKey)
+    local st = self.salvagerAH
+    if not st or not C_AuctionHouse then
+        return
+    end
+    st.isCommodity = false
+    st.fetchedAt = GetTime()
+
+    local num = C_AuctionHouse.GetNumItemSearchResults and (C_AuctionHouse.GetNumItemSearchResults(itemKey) or 0) or 0
+    local bestPrice = nil
+    local bestAuctionID = nil
+    local totalQty = 0
+    for i = 1, num do
+        local info = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
+        if info and info.auctionID and not self.pendingAuctionIDs[info.auctionID]
+            and not info.containsOwnerItem and info.buyoutAmount and info.buyoutAmount > 0 then
+            totalQty = totalQty + (info.quantity or 1)
+            if not bestPrice or info.buyoutAmount < bestPrice then
+                bestPrice = info.buyoutAmount
+                bestAuctionID = info.auctionID
+            end
+        end
+    end
+
+    if bestPrice and bestAuctionID then
+        st.price = bestPrice
+        st.auctionID = bestAuctionID
+        st.totalQty = totalQty
+        st.available = true
+    else
+        st.auctionID = nil
+        st.available = false
+        st.totalQty = 0
+    end
+    if st.state == "SEARCHING" then
+        st.state = "IDLE"
+    end
+    if NS.UI and NS.UI.UpdateBuySalvagerButton then
+        NS.UI:UpdateBuySalvagerButton()
+    end
+end
+
+function Scanner:OnCommodityPriceUpdated(updatedUnitPrice, updatedTotalPrice)
+    local st = self.salvagerAH
+    if not st or (st.state ~= "WAITING_PRICE" and st.state ~= "CONFIRM_COMMODITY") then
+        return
+    end
+    st.isCommodity = true
+    st.price = updatedUnitPrice or st.price
+    st.pendingTotalPrice = updatedTotalPrice or updatedUnitPrice or st.price
+    st.available = true
+    st.state = "CONFIRM_COMMODITY"
+    st.confirmExpiresAt = GetTime() + 15.0
+
+    Core:Print(TrF(
+        "Récupérateur arcanique à |cffA3E635%s|r — recliquez sur le bouton pour confirmer l'achat !",
+        "Arcane Salvager at |cffA3E635%s|r — click the button again to confirm purchase!",
+        Data:FormatMoney(st.pendingTotalPrice or 0)
+    ))
+    if NS.UI and NS.UI.UpdateBuySalvagerButton then
+        NS.UI:UpdateBuySalvagerButton()
+    end
+end
+
+function Scanner:OnCommodityPriceUnavailable()
+    local st = self.salvagerAH
+    if not st or (st.state ~= "WAITING_PRICE" and st.state ~= "CONFIRM_COMMODITY") then
+        return
+    end
+    st.state = "IDLE"
+    st.available = false
+    st.pendingTotalPrice = nil
+    Core:Print(Tr("|cffEF4444Aucun Récupérateur arcanique disponible à l'HV actuellement.|r", "|cffEF4444No Arcane Salvager currently available on the AH.|r"))
+    if NS.UI and NS.UI.UpdateBuySalvagerButton then
+        NS.UI:UpdateBuySalvagerButton()
+    end
+end
+
+function Scanner:OnCommodityPurchaseSucceeded()
+    local st = self.salvagerAH
+    if not st or st.state ~= "CONFIRMING" then
+        return
+    end
+    local paid = st.pendingTotalPrice or st.price or 0
+    st.state = "IDLE"
+    st.pendingTotalPrice = nil
+    st.confirmExpiresAt = 0
+    Core:Print(TrF(
+        "|cffA3E635Achat confirmé : 1x Récupérateur arcanique pour %s !|r",
+        "|cffA3E635Purchased: 1x Arcane Salvager for %s!|r",
+        Data:FormatMoney(paid)
+    ))
+    self.pendingSalvagerQueryAt = GetTime() + 0.60
+    if NS.UI and NS.UI.UpdateBuySalvagerButton then
+        NS.UI:UpdateBuySalvagerButton()
+    end
+end
+
+function Scanner:OnCommodityPurchaseFailed()
+    local st = self.salvagerAH
+    if not st or (st.state ~= "CONFIRMING" and st.state ~= "WAITING_PRICE") then
+        return
+    end
+    st.state = "IDLE"
+    st.pendingTotalPrice = nil
+    st.confirmExpiresAt = 0
+    Core:Print(Tr("|cffEF4444Achat du Récupérateur arcanique annulé ou échoué (prix modifié). Réessayez.|r", "|cffEF4444Arcane Salvager purchase failed (price changed). Try again.|r"))
+    if NS.UI and NS.UI.UpdateBuySalvagerButton then
+        NS.UI:UpdateBuySalvagerButton()
+    end
+end
+
+function Scanner:CancelSalvagerPurchase()
+    local st = self.salvagerAH
+    if not st then
+        return
+    end
+    if C_AuctionHouse and C_AuctionHouse.CancelCommoditiesPurchase
+        and (st.state == "CONFIRM_COMMODITY" or st.state == "WAITING_PRICE") then
+        pcall(C_AuctionHouse.CancelCommoditiesPurchase)
+    end
+    st.state = "IDLE"
+    st.pendingTotalPrice = nil
+    st.confirmExpiresAt = 0
+    if NS.UI and NS.UI.UpdateBuySalvagerButton then
+        NS.UI:UpdateBuySalvagerButton()
+    end
+end
+
+--- Triggered strictly by a physical user click on the Buy Arcane Salvager button.
+function Scanner:BuyArcaneSalvager()
+    if not Core:IsAHOpen() then
+        Core:Print(Tr("|cffEF4444Ouvrez l'Hôtel des Ventes pour acheter un Récupérateur arcanique.|r", "|cffEF4444Open the Auction House to buy an Arcane Salvager.|r"))
+        return
+    end
+    if InCombatLockdown and InCombatLockdown() then
+        Core:Print(Tr("|cffEF4444Impossible d'acheter en combat.|r", "|cffEF4444Cannot buy while in combat.|r"))
+        return
+    end
+
+    local now = GetTime()
+    self.buyPriorityUntil = now + BUY_PRIORITY_YIELD
+
+    if not Core.useModernAH or not C_AuctionHouse then
+        Core:Print(Tr("|cffF59E0BAchat 1-clic du Récupérateur réservé à l'HV moderne (C_AuctionHouse).|r", "|cffF59E0B1-click Salvager buy requires the modern AH (C_AuctionHouse).|r"))
+        return
+    end
+
+    local st = self.salvagerAH
+    if not st then
+        return
+    end
+
+    -- Clear expired commodity confirmation state
+    if st.state == "CONFIRM_COMMODITY" and st.confirmExpiresAt and now > st.confirmExpiresAt then
+        self:CancelSalvagerPurchase()
+    end
+
+    -- 1. Confirming an active commodity purchase (2nd click required by Blizzard API)
+    if st.state == "CONFIRM_COMMODITY" and C_AuctionHouse.ConfirmCommoditiesPurchase then
+        local total = st.pendingTotalPrice or st.price or 0
+        if GetMoney and total > 0 and GetMoney() < total then
+            self:CancelSalvagerPurchase()
+            Core:Print(Tr("|cffEF4444Fonds insuffisants pour acheter le Récupérateur arcanique.|r", "|cffEF4444Not enough gold to buy an Arcane Salvager.|r"))
+            return
+        end
+        st.state = "CONFIRMING"
+        self.lastBidSentAt = now
+        C_AuctionHouse.ConfirmCommoditiesPurchase(Core.SALVAGER_ITEM_ID, 1)
+        if NS.UI and NS.UI.UpdateBuySalvagerButton then
+            NS.UI:UpdateBuySalvagerButton()
+        end
+        return
+    end
+
+    if not IsModernThrottleReady() then
+        Core:Print(Tr("|cffF59E0BHV occupé — scan mis en pause, recliquez dans un instant !|r", "|cffF59E0BAH busy — scan paused, click again in a moment!|r"))
+        return
+    end
+
+    -- 2. Non-commodity item with a cached cheapest auctionID -> TRUE 1-click PlaceBid!
+    if st.isCommodity == false and st.auctionID and st.price and st.price > 0
+        and not self.pendingAuctionIDs[st.auctionID] then
+        if GetMoney and GetMoney() < st.price then
+            Core:Print(Tr("|cffEF4444Fonds insuffisants pour acheter le Récupérateur arcanique.|r", "|cffEF4444Not enough gold to buy an Arcane Salvager.|r"))
+            return
+        end
+        local auctionID = st.auctionID
+        local price = st.price
+        self.lastBidSentAt = now
+        self.pendingAuctionIDs[auctionID] = true
+        st.auctionID = nil
+        C_AuctionHouse.PlaceBid(auctionID, price)
+        Core:Print(TrF(
+            "|cffA3E635Achat envoyé : 1x Récupérateur arcanique pour %s !|r",
+            "|cffA3E635Purchase sent: 1x Arcane Salvager for %s!|r",
+            Data:FormatMoney(price)
+        ))
+        self.pendingSalvagerQueryAt = now + 0.65
+        if NS.UI and NS.UI.UpdateBuySalvagerButton then
+            NS.UI:UpdateBuySalvagerButton()
+        end
+        return
+    end
+
+    -- Detect commodity status from client cache if not yet known
+    if st.isCommodity == nil and C_AuctionHouse.GetItemKeyInfo and C_AuctionHouse.MakeItemKey then
+        local keyInfo = C_AuctionHouse.GetItemKeyInfo(C_AuctionHouse.MakeItemKey(Core.SALVAGER_ITEM_ID))
+        if keyInfo and keyInfo.isCommodity ~= nil then
+            st.isCommodity = keyInfo.isCommodity and true or false
+        end
+    end
+    if st.isCommodity == nil then
+        local _, _, _, _, _, _, _, stackCount = Data.GetItemInfo(Core.SALVAGER_ITEM_ID)
+        if stackCount and stackCount > 1 then
+            st.isCommodity = true
+        end
+    end
+
+    -- 3. Commodity item -> start purchase flow (locks lowest unit price on server)
+    if st.isCommodity == true and C_AuctionHouse.StartCommoditiesPurchase then
+        st.state = "WAITING_PRICE"
+        self.lastBidSentAt = now
+        C_AuctionHouse.StartCommoditiesPurchase(Core.SALVAGER_ITEM_ID, 1)
+        if NS.UI and NS.UI.UpdateBuySalvagerButton then
+            NS.UI:UpdateBuySalvagerButton()
+        end
+        return
+    end
+
+    -- 4. Fallback / fresh search for non-commodity auctionID
+    if self:QuerySalvagerAH(true) then
+        Core:Print(Tr("Recherche du Récupérateur arcanique le moins cher à l'HV...", "Searching cheapest Arcane Salvager on the AH..."))
+    end
+end
+
 --- Triggered strictly by a physical user mouse click or mousewheel notch.
 --- Executes at most ONE C_AuctionHouse.PlaceBid / PlaceAuctionBid call.
 function Scanner:BuyOrFocusDeal(deal, fromWheel)
@@ -2160,12 +2529,20 @@ function Scanner:BuyOrFocusDeal(deal, fromWheel)
 
     -- Modern C_AuctionHouse purchase by unique server auctionID
     if Core.useModernAH and deal.isModernAH and deal.auctionID then
+        -- Immediately yield background sniper queries (even if this first click hits an in-flight
+        -- query) so the scanner NEVER steals the next AH throttle slot from your purchase!
+        self.buyPriorityUntil = now + BUY_PRIORITY_YIELD
+
         -- Do NOT remove the deal or drop a doomed PlaceBid if AH throttle is busy!
         -- Keeping the deal at the top lets the very next click/scroll succeed cleanly.
         if C_AuctionHouse and type(C_AuctionHouse.IsThrottledMessageSystemReady) == "function"
             and not C_AuctionHouse.IsThrottledMessageSystemReady() then
             if not fromWheel then
-                Core:Print(Tr("|cffF59E0BHV occupé (latence serveur) — réessayez dans un instant.|r", "|cffF59E0BAH busy (server throttle) — try again in a moment.|r"))
+                if self.mode == "SNIPER" then
+                    Core:Print(Tr("|cffF59E0BScan en pause (2,5s) pour libérer l'HV — recliquez pour acheter !|r", "|cffF59E0BScan paused (2.5s) to free AH throttle — click again to buy!|r"))
+                else
+                    Core:Print(Tr("|cffF59E0BHV occupé (latence serveur) — réessayez dans un instant.|r", "|cffF59E0BAH busy (server throttle) — try again in a moment.|r"))
+                end
             end
             return
         end
@@ -2299,6 +2676,22 @@ ticker:SetScript("OnUpdate", function(_, elapsed)
             Scanner:StartMaterialScan()
         end
         return
+    end
+
+    -- -0.5. Deferred lightweight Arcane Salvager AH lookup while idle (readies 1-click buy price/auctionID)
+    if Scanner.pendingSalvagerQueryAt and Scanner.pendingSalvagerQueryAt > 0 and now >= Scanner.pendingSalvagerQueryAt then
+        if Scanner.mode == "IDLE" and not Scanner.awaitingResponse then
+            Scanner.pendingSalvagerQueryAt = 0
+            Scanner:QuerySalvagerAH(false)
+            return
+        end
+    end
+
+    -- Expire stale commodity confirmation state cleanly
+    if Scanner.salvagerAH and Scanner.salvagerAH.state == "CONFIRM_COMMODITY"
+        and Scanner.salvagerAH.confirmExpiresAt and Scanner.salvagerAH.confirmExpiresAt > 0
+        and now > Scanner.salvagerAH.confirmExpiresAt then
+        Scanner:CancelSalvagerPurchase()
     end
 
     -- 0. Visible countdown between loop passes
