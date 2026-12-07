@@ -75,7 +75,7 @@ end
 
 local function CountBagMaterials()
     local counts = {}
-    local maxBag = NUM_BAG_SLOTS or 4
+    local maxBag = Core:GetMaxBagIndex()
     for bag = 0, maxBag do
         local numSlots = GetContainerNumSlotsCompat(bag)
         for slot = 1, numSlots do
@@ -349,7 +349,7 @@ function Disenchant:ScanBags(forceAutoSelection)
     local activeKeys = {}
     local hasUncached = false
 
-    local maxBag = NUM_BAG_SLOTS or 4
+    local maxBag = Core:GetMaxBagIndex()
     for bag = 0, maxBag do
         local numSlots = GetContainerNumSlotsCompat(bag)
         for slot = 1, numSlots do

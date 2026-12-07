@@ -11,7 +11,7 @@ NS.Scanner = Scanner
 -- ============================================================================
 -- Constants & State
 -- ============================================================================
-local POLL_INTERVAL        = 0.15  -- Throttle check interval
+local POLL_INTERVAL        = 0.05  -- Throttle check interval
 local QUERY_TIMEOUT        = 8.0   -- Seconds before recovering if AH event drops
 local CACHE_RETRY_INTERVAL = 0.40  -- Retry interval while waiting for GetItemInfo cache
 local MAX_CACHE_RETRIES    = 8     -- Max cache retries per material (legacy)
@@ -19,7 +19,9 @@ local PAGE_REPARSE_DELAY   = 0.35  -- Delay to re-parse page when green items ar
 local MAX_PAGE_REPARSES    = 2     -- Max re-parses per legacy sniper page
 local MAX_MAT_PAGES_FOUND  = 3     -- Max pages to scan per material once buyout found (legacy)
 local MAX_MAT_PAGES_EMPTY  = 8     -- Max pages to scan per material if bid-only (legacy)
-local PAGE_STEP_DELAY      = 0.20  -- Small breathing delay between queries
+local PAGE_STEP_DELAY      = 0.20  -- Small breathing delay between legacy queries
+local BID_PRIORITY_YIELD   = 0.45  -- Pause background detail queries briefly right after a user PlaceBid
+local THROTTLE_DROP_RETRY  = 0.35  -- Fast retry delay if AH server drops a throttled query
 local CYCLE_RESTART_DELAY  = 4.00  -- Visible countdown (seconds) before starting next loop pass
 local MAX_BROWSE_RESULTS   = 1500  -- Safety cap for modern browse pagination
 local AUTO_SCAN_DELAY      = 0.45  -- Brief delay on AH open so owned-auctions query settles first
@@ -53,12 +55,15 @@ Scanner.matWaitCacheUntil = 0
 
 -- Modern C_AuctionHouse state
 Scanner.modernAction = nil         -- "MATS_BROWSE", "MATS_MORE", "MATS_SINGLE", "SNIPER_BROWSE", "SNIPER_MORE", "SNIPER_DETAIL"
+Scanner.lastModernQuery = nil      -- Last dispatched modern query (for fast retry on throttle drop)
+Scanner.immediateDispatchScheduled = false
 Scanner.modernMatFound = {}        -- [itemID] = minPrice
 Scanner.modernBrowseCursor = 0
 Scanner.modernCandidateQueue = {}
 Scanner.modernCandidateIdx = 0
 Scanner.modernBracketDeals = {}
 Scanner.modernPageHasNewDeal = false
+Scanner.modernBracketAlertPlayed = false
 Scanner.pendingAuctionIDs = {}     -- [auctionID] = true to prevent rapid-scroll double buys
 
 -- Sniper loop state (shared / legacy)
@@ -392,6 +397,7 @@ function Scanner:OnAuctionHouseClosed()
     self.pendingReparse = false
     self.focusDeal = nil
     self.modernAction = nil
+    self.lastModernQuery = nil
     self.modernCandidateQueue = {}
     self.waitingNextCycleUntil = 0
     self.pendingListIndices = {}
@@ -415,6 +421,7 @@ function Scanner:StopAll(reason)
     self.pendingReparse = false
     self.focusDeal = nil
     self.modernAction = nil
+    self.lastModernQuery = nil
     self.modernCandidateQueue = {}
     self.waitingNextCycleUntil = 0
     self.mode = "IDLE"
@@ -498,6 +505,13 @@ function Scanner:DispatchModernQuery(query)
     if not Core:IsAHOpen() or not C_AuctionHouse then
         return false
     end
+    if query and query.kind == "SNIPER_DETAIL" then
+        local bidCooldownUntil = (self.lastBidSentAt or 0) + BID_PRIORITY_YIELD
+        if GetTime() < bidCooldownUntil then
+            self.nextQueryTime = math.max(self.nextQueryTime or 0, bidCooldownUntil)
+            return false
+        end
+    end
     if not IsModernThrottleReady() then
         return false
     end
@@ -506,6 +520,7 @@ function Scanner:DispatchModernQuery(query)
     self.awaitingResponse = true
     self.querySentAt = GetTime()
     self.modernAction = query.kind
+    self.lastModernQuery = query
 
     if query.kind == "MATS_BROWSE" then
         Core:Debug(string.format("C_AuctionHouse.SearchForItemKeys (%d compos)...", #query.itemKeys))
@@ -551,6 +566,38 @@ function Scanner:DispatchModernQuery(query)
     end
 
     return true
+end
+
+function Scanner:TryDispatchPendingModernQuery()
+    if not Core.useModernAH or not Core:IsAHOpen() then
+        return false
+    end
+    if not self.pendingQuery or self.awaitingResponse or GetTime() < (self.nextQueryTime or 0) then
+        return false
+    end
+    local q = self.pendingQuery
+    self.pendingQuery = nil
+    if not self:DispatchModernQuery(q) then
+        -- Restore only if nothing else replaced pendingQuery in the meantime
+        if not self.pendingQuery then
+            self.pendingQuery = q
+        end
+        return false
+    end
+    return true
+end
+
+function Scanner:ScheduleImmediateModernDispatch()
+    if self.immediateDispatchScheduled then
+        return
+    end
+    if C_Timer and C_Timer.After then
+        self.immediateDispatchScheduled = true
+        C_Timer.After(0, function()
+            self.immediateDispatchScheduled = false
+            self:TryDispatchPendingModernQuery()
+        end)
+    end
 end
 
 -- --- Modern Material Scan ---
@@ -735,6 +782,7 @@ function Scanner:QueueModernSniperBracket(delay)
     self.modernCandidateIdx = 0
     self.modernBracketDeals = {}
     self.modernPageHasNewDeal = false
+    self.modernBracketAlertPlayed = false
     self.waitingNextCycleUntil = 0
 
     local baseProg = (self.bracketIdx - 1) / math.max(1, totalBrackets)
@@ -766,6 +814,44 @@ function Scanner:AdvanceModernSniperBracket()
     end
 end
 
+local function EvaluateModernCandidateFromCache(ik, minPrice)
+    if not ik or not ik.itemID then
+        return false, nil
+    end
+    local _, _, itemRarity, itemLevel = Data.GetItemInfo(ik.itemID)
+    if itemRarity == nil and C_AuctionHouse and C_AuctionHouse.GetItemKeyInfo then
+        local keyInfo = C_AuctionHouse.GetItemKeyInfo(ik)
+        if keyInfo and keyInfo.quality ~= nil then
+            itemRarity = keyInfo.quality
+        end
+    end
+    if itemRarity ~= nil and itemRarity ~= Data.QUALITY_UNCOMMON then
+        return false, nil
+    end
+
+    local effItemLevel = (itemLevel and itemLevel > 0) and itemLevel
+        or ((ik.itemLevel and ik.itemLevel > 0) and ik.itemLevel or nil)
+    if effItemLevel then
+        local itemBracket = Data:GetBracketForItemLevel(effItemLevel)
+        if not itemBracket then
+            return false, nil
+        end
+        local cfg = Core:GetBracketConfig(itemBracket.id)
+        if not (cfg and cfg.enabled) then
+            return false, nil
+        end
+        local ev, maxBuyout = Core:GetBracketMetrics(itemBracket.id)
+        if ev and maxBuyout and minPrice <= maxBuyout then
+            return true, (ev - minPrice)
+        end
+        return false, nil
+    end
+
+    -- Still uncached: keep for inspection and warm item cache
+    Data.RequestLoadItemDataByID(ik.itemID)
+    return true, nil
+end
+
 function Scanner:QueueNextModernCandidateDetail()
     if self.mode ~= "SNIPER" then
         return
@@ -776,14 +862,32 @@ function Scanner:QueueNextModernCandidateDetail()
         return
     end
 
-    self.modernCandidateIdx = self.modernCandidateIdx + 1
-    if self.modernCandidateIdx > #self.modernCandidateQueue then
-        -- Finished inspecting all profitable candidates for this bracket
-        self:FinalizeModernBracketDeals(bracket)
-        return
+    -- Skip any previously-uncached candidate that has since resolved in client cache
+    -- and no longer qualifies for an enabled bracket/price.
+    local cand = nil
+    while true do
+        self.modernCandidateIdx = self.modernCandidateIdx + 1
+        if self.modernCandidateIdx > #self.modernCandidateQueue then
+            -- Finished inspecting all profitable candidates for this bracket
+            self:FinalizeModernBracketDeals(bracket)
+            return
+        end
+        local nextCand = self.modernCandidateQueue[self.modernCandidateIdx]
+        if nextCand and not nextCand.isKnownBracket then
+            local keep, estProfit = EvaluateModernCandidateFromCache(nextCand.itemKey, nextCand.minPrice or 0)
+            if not keep then
+                nextCand = nil
+            elseif estProfit ~= nil then
+                nextCand.isKnownBracket = true
+                nextCand.estProfit = estProfit
+            end
+        end
+        if nextCand then
+            cand = nextCand
+            break
+        end
     end
 
-    local cand = self.modernCandidateQueue[self.modernCandidateIdx]
     local totalBrackets = math.max(1, #self.activeBrackets)
     local baseProg = (self.bracketIdx - 1) / totalBrackets
     local detailRatio = self.modernCandidateIdx / math.max(1, #self.modernCandidateQueue)
@@ -806,23 +910,30 @@ function Scanner:QueueNextModernCandidateDetail()
         kind = "SNIPER_DETAIL",
         itemKey = cand.itemKey,
     }
-    self.nextQueryTime = GetTime() + PAGE_STEP_DELAY
+    self.nextQueryTime = 0
+    self:ScheduleImmediateModernDispatch()
 end
 
 function Scanner:FinalizeModernBracketDeals(bracket)
     -- Merge deals: keep deals from other brackets, replace deals from THIS bracket
+    -- (excluding any streamed deals the user already bought during the scan).
     local newKeys = {}
+    local freshDeals = {}
     for _, d in ipairs(self.modernBracketDeals) do
-        newKeys[d.key] = true
+        if d and not d.pending and not self.pendingAuctionIDs[d.auctionID] and not newKeys[d.key] then
+            newKeys[d.key] = true
+            freshDeals[#freshDeals + 1] = d
+        end
     end
 
     local merged = {}
     for _, existing in ipairs(self.deals) do
-        if existing.queryBracketId ~= bracket.id and not newKeys[existing.key] and not existing.pending then
+        if existing.queryBracketId ~= bracket.id and not newKeys[existing.key]
+            and not existing.pending and not self.pendingAuctionIDs[existing.auctionID] then
             merged[#merged + 1] = existing
         end
     end
-    for _, d in ipairs(self.modernBracketDeals) do
+    for _, d in ipairs(freshDeals) do
         merged[#merged + 1] = d
     end
 
@@ -834,11 +945,15 @@ function Scanner:FinalizeModernBracketDeals(bracket)
     end
 
     if self.modernPageHasNewDeal then
-        Core:PlayDealAlert()
+        if not self.modernBracketAlertPlayed then
+            self.modernBracketAlertPlayed = true
+            Core:PlayDealAlert()
+        end
         if Core.db.settings.pauseOnDeal then
             self.mode = "PAUSED"
             self.pendingQuery = nil
             self.modernAction = nil
+            self.lastModernQuery = nil
             self.waitingNextCycleUntil = 0
             self.lastScanSummary = {
                 cycle = self.cycleCount,
@@ -891,7 +1006,8 @@ function Scanner:OnModernBrowseResultsUpdated(isAdded, addedResults)
 
         if C_AuctionHouse.HasFullBrowseResults and not C_AuctionHouse.HasFullBrowseResults() then
             self.pendingQuery = { kind = "MATS_MORE" }
-            self.nextQueryTime = GetTime() + PAGE_STEP_DELAY
+            self.nextQueryTime = 0
+            self:ScheduleImmediateModernDispatch()
         else
             self:FinalizeModernMaterialScan()
         end
@@ -930,38 +1046,18 @@ function Scanner:OnModernBrowseResultsUpdated(isAdded, addedResults)
                 if classID == Data.ARMOR_CLASS_ID and equipLoc and Data.ALLOWED_EQUIP_LOCS[equipLoc] then
                     validArmorCount = validArmorCount + 1
                     if highestMaxBuyout <= 0 or minPrice <= highestMaxBuyout then
-                        local _, _, itemRarity, itemLevel = Data.GetItemInfo(ik.itemID)
-                        local qualityOK = (itemRarity == nil or itemRarity == Data.QUALITY_UNCOMMON)
-
-                        if qualityOK then
-                            local shouldInspect = false
-                            if itemLevel and itemLevel > 0 then
-                                local itemBracket = Data:GetBracketForItemLevel(itemLevel)
-                                if itemBracket then
-                                    local cfg = Core:GetBracketConfig(itemBracket.id)
-                                    if cfg and cfg.enabled then
-                                        local ev, maxBuyout = Core:GetBracketMetrics(itemBracket.id)
-                                        if ev and maxBuyout and minPrice <= maxBuyout then
-                                            shouldInspect = true
-                                        end
-                                    end
-                                end
-                            else
-                                -- Item not cached yet, and minPrice <= highestMaxBuyout: inspect via SendSearchQuery
-                                Data.RequestLoadItemDataByID(ik.itemID)
-                                shouldInspect = true
-                            end
-
-                            if shouldInspect then
-                                local sig = string.format("%d:%d:%d", ik.itemID, ik.itemLevel or 0, ik.itemSuffix or 0)
-                                if not seenKeys[sig] then
-                                    seenKeys[sig] = true
-                                    self.modernCandidateQueue[#self.modernCandidateQueue + 1] = {
-                                        sig = sig,
-                                        itemKey = ik,
-                                        minPrice = minPrice,
-                                    }
-                                end
+                        local shouldInspect, estProfit = EvaluateModernCandidateFromCache(ik, minPrice)
+                        if shouldInspect then
+                            local sig = string.format("%d:%d:%d", ik.itemID, ik.itemLevel or 0, ik.itemSuffix or 0)
+                            if not seenKeys[sig] then
+                                seenKeys[sig] = true
+                                self.modernCandidateQueue[#self.modernCandidateQueue + 1] = {
+                                    sig = sig,
+                                    itemKey = ik,
+                                    minPrice = minPrice,
+                                    estProfit = estProfit,
+                                    isKnownBracket = (estProfit ~= nil),
+                                }
                             end
                         end
                     end
@@ -1004,11 +1100,45 @@ function Scanner:OnModernBrowseResultsUpdated(isAdded, addedResults)
 
         if (not hasFull) and (totalLoaded < MAX_BROWSE_RESULTS) then
             self.pendingQuery = { kind = "SNIPER_MORE" }
-            self.nextQueryTime = GetTime() + PAGE_STEP_DELAY
+            self.nextQueryTime = 0
+            self:ScheduleImmediateModernDispatch()
             return
         end
 
         if #self.modernCandidateQueue > 0 then
+            -- Re-evaluate uncached candidates now that browse pages gave the client time to cache them,
+            -- dropping wrong-bracket / wrong-quality items before issuing any SendSearchQuery.
+            local filtered = {}
+            for _, c in ipairs(self.modernCandidateQueue) do
+                if c.isKnownBracket then
+                    filtered[#filtered + 1] = c
+                else
+                    local keep, estProfit = EvaluateModernCandidateFromCache(c.itemKey, c.minPrice or 0)
+                    if keep then
+                        c.estProfit = estProfit
+                        c.isKnownBracket = (estProfit ~= nil)
+                        filtered[#filtered + 1] = c
+                    end
+                end
+            end
+            self.modernCandidateQueue = filtered
+        end
+
+        if #self.modernCandidateQueue > 0 then
+            -- Inspect confirmed highest-profit & cheapest candidates FIRST so best deals appear immediately.
+            table.sort(self.modernCandidateQueue, function(a, b)
+                if a.isKnownBracket ~= b.isKnownBracket then
+                    return a.isKnownBracket
+                end
+                if a.isKnownBracket then
+                    local pa = a.estProfit or 0
+                    local pb = b.estProfit or 0
+                    if pa ~= pb then
+                        return pa > pb
+                    end
+                end
+                return (a.minPrice or 0) < (b.minPrice or 0)
+            end)
             self.modernCandidateIdx = 0
             self:QueueNextModernCandidateDetail()
         else
@@ -1037,6 +1167,7 @@ function Scanner:OnModernItemSearchUpdated(eventItemKey)
     self.awaitingResponse = false
     local itemKey = cand.itemKey
     local num = C_AuctionHouse.GetNumItemSearchResults(itemKey) or 0
+    local streamedAny = false
 
     for i = 1, num do
         local info = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
@@ -1097,6 +1228,21 @@ function Scanner:OnModernItemSearchUpdated(eventItemKey)
 
                         self.modernBracketDeals[#self.modernBracketDeals + 1] = deal
 
+                        -- Stream deal live into self.deals immediately so the user doesn't wait
+                        -- for hundreds of detail queries (especially at 0% margin) before seeing/buying deals.
+                        local replaced = false
+                        for idx, existing in ipairs(self.deals) do
+                            if existing.key == dealKey then
+                                self.deals[idx] = deal
+                                replaced = true
+                                break
+                            end
+                        end
+                        if not replaced then
+                            self.deals[#self.deals + 1] = deal
+                        end
+                        streamedAny = true
+
                         if not self.alertedKeys[dealKey] then
                             self.alertedKeys[dealKey] = true
                             self.modernPageHasNewDeal = true
@@ -1118,18 +1264,22 @@ function Scanner:OnModernItemSearchUpdated(eventItemKey)
         end
     end
 
+    if streamedAny then
+        self:SortDeals()
+        if NS.UI then
+            NS.UI:RefreshFeed()
+        end
+        if self.modernPageHasNewDeal and not self.modernBracketAlertPlayed then
+            self.modernBracketAlertPlayed = true
+            Core:PlayDealAlert()
+        end
+    end
+
     self:QueueNextModernCandidateDetail()
 end
 
 function Scanner:OnModernThrottleReady()
-    if not Core.useModernAH or not Core:IsAHOpen() then
-        return
-    end
-    if self.pendingQuery and not self.awaitingResponse and GetTime() >= self.nextQueryTime then
-        if self:DispatchModernQuery(self.pendingQuery) then
-            self.pendingQuery = nil
-        end
-    end
+    self:TryDispatchPendingModernQuery()
 end
 
 -- ============================================================================
@@ -1981,6 +2131,12 @@ end
 
 function Scanner:OnModernThrottleDropped()
     Core:Debug("Message HV ignoré par le throttle serveur (AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED).")
+    if Core.useModernAH and Core:IsAHOpen() and self.awaitingResponse and self.lastModernQuery
+        and (self.mode == "SNIPER" or self.mode == "MATERIALS") then
+        self.awaitingResponse = false
+        self.pendingQuery = self.lastModernQuery
+        self.nextQueryTime = GetTime() + THROTTLE_DROP_RETRY
+    end
 end
 
 --- Triggered strictly by a physical user mouse click or mousewheel notch.
@@ -2227,9 +2383,7 @@ ticker:SetScript("OnUpdate", function(_, elapsed)
     -- 4. Dispatch queued query when AH throttle is ready
     if Scanner.pendingQuery and now >= Scanner.nextQueryTime then
         if Core.useModernAH then
-            if Scanner:DispatchModernQuery(Scanner.pendingQuery) then
-                Scanner.pendingQuery = nil
-            end
+            Scanner:TryDispatchPendingModernQuery()
         else
             if Scanner:DispatchLegacyQuery(Scanner.pendingQuery) then
                 Scanner.pendingQuery = nil

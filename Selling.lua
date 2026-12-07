@@ -269,19 +269,19 @@ function Selling:GetUndercutLabel()
     end
 end
 
---- Counts total units of a specific itemID currently in player bags 0..4.
+--- Counts total units of a specific itemID currently in player bags (including Reagent/Enchanting bag).
 function Selling:GetBagCountForItemID(targetItemID)
     if not targetItemID then
         return 0
     end
     local total = 0
-    local maxBag = NUM_BAG_SLOTS or 4
+    local maxBag = Core:GetMaxBagIndex()
     for bag = 0, maxBag do
         local numSlots = GetContainerNumSlotsCompat(bag)
         for slot = 1, numSlots do
             local link, count, _, itemID = GetContainerItemInfoCompat(bag, slot)
-            if link and count and count > 0 then
-                if not itemID then
+            if (link or itemID) and count and count > 0 then
+                if not itemID and link then
                     itemID = tonumber(link:match("item:(%d+)"))
                 end
                 if itemID == targetItemID then
@@ -370,14 +370,14 @@ function Selling:ScanBags()
 
     local grouped = {} -- [matKey] = { mat, totalCount, slots, sampleLink }
     local hasUncached = false
-    local maxBag = NUM_BAG_SLOTS or 4
+    local maxBag = Core:GetMaxBagIndex()
 
     for bag = 0, maxBag do
         local numSlots = GetContainerNumSlotsCompat(bag)
         for slot = 1, numSlots do
             local link, count, locked, itemID = GetContainerItemInfoCompat(bag, slot)
-            if link and count and count > 0 then
-                if not itemID then
+            if (link or itemID) and count and count > 0 then
+                if not itemID and link then
                     itemID = tonumber(link:match("item:(%d+)"))
                 end
                 local mat = itemID and Data.MATERIALS_BY_ID[itemID] or nil
@@ -391,6 +391,8 @@ function Selling:ScanBags()
                             sampleLink = link,
                         }
                         grouped[mat.key] = g
+                    elseif not g.sampleLink and link then
+                        g.sampleLink = link
                     end
                     g.totalCount = g.totalCount + count
                     g.slots[#g.slots + 1] = {

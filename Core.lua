@@ -614,6 +614,25 @@ function Core:IsSecretValue(val)
     return IsSecretValue(val)
 end
 
+--- Returns the highest equipped player bag index, including the Reagent / Profession Bag slot (bag 5)
+--- on WoW Forever / Retail 12.x clients so Enchanting Bags (e.g. Enchanted Mageweave Pouch) are scanned.
+function Core:GetMaxBagIndex()
+    local maxBag = NUM_BAG_SLOTS or 4
+    if NUM_TOTAL_EQUIPPED_BAG_SLOTS and NUM_TOTAL_EQUIPPED_BAG_SLOTS > maxBag then
+        maxBag = NUM_TOTAL_EQUIPPED_BAG_SLOTS
+    end
+    if NUM_REAGENTBAG_SLOTS and NUM_REAGENTBAG_SLOTS > 0 then
+        local total = (NUM_BAG_SLOTS or 4) + NUM_REAGENTBAG_SLOTS
+        if total > maxBag then
+            maxBag = total
+        end
+    end
+    if Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag and Enum.BagIndex.ReagentBag > maxBag then
+        maxBag = Enum.BagIndex.ReagentBag
+    end
+    return maxBag
+end
+
 local function GetSpellNameCompat(spellID)
     if not spellID then
         return nil
