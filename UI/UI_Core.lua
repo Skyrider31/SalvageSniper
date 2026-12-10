@@ -60,6 +60,9 @@ function UI:ApplyLanguage()
     self:UpdateTimestamp()
     self:RefreshConfigPanel()
     self:RefreshEssenceHintBox()
+    if self.UpdateFeedSortHeaders then
+        self:UpdateFeedSortHeaders()
+    end
     self:RefreshFeed()
     self:UpdateDEControls()
     self:UpdateDEStatus()
@@ -461,6 +464,9 @@ function UI:Initialize()
     self:UpdateSalvagerTimer()
     self:UpdateBuySalvagerButton()
     self:UpdateStatus(Scanner.statusText)
+    if self.UpdateFeedSortHeaders then
+        self:UpdateFeedSortHeaders()
+    end
     self:RefreshFeed()
     self:UpdateDEControls()
     self:UpdateDESessionCard()

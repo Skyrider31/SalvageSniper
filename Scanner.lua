@@ -314,15 +314,111 @@ function Scanner:NotifyStateChanged()
     end
 end
 
+function Scanner:GetFeedSort()
+    local sortBy = (Core.db and Core.db.settings and Core.db.settings.feedSortBy) or "PROFIT"
+    local sortDir = (Core.db and Core.db.settings and Core.db.settings.feedSortDir) or "DESC"
+    return sortBy, sortDir
+end
+
+function Scanner:SetFeedSort(sortKey, forceDir)
+    Core:EnsureDB()
+    local valid = { PROFIT = true, DISCOUNT = true, ILVL = true, BUYOUT = true, NAME = true }
+    if not valid[sortKey] then
+        sortKey = "PROFIT"
+    end
+    local curKey, curDir = self:GetFeedSort()
+    local newDir
+    if forceDir == "ASC" or forceDir == "DESC" then
+        newDir = forceDir
+    elseif sortKey == curKey then
+        newDir = (curDir == "DESC") and "ASC" or "DESC"
+    else
+        -- Natural default direction per column
+        if sortKey == "BUYOUT" or sortKey == "NAME" then
+            newDir = "ASC"
+        else
+            newDir = "DESC"
+        end
+    end
+
+    Core.db.settings.feedSortBy = sortKey
+    Core.db.settings.feedSortDir = newDir
+
+    if PlaySound then
+        local clickSound = (SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) or 856
+        PlaySound(clickSound, "Master")
+    end
+
+    self:SortDeals()
+    if NS.UI then
+        NS.UI.scrollOffset = 0
+        if NS.UI.UpdateFeedSortHeaders then
+            NS.UI:UpdateFeedSortHeaders()
+        end
+        NS.UI:RefreshFeed()
+    end
+end
+
 function Scanner:SortDeals()
+    local sortBy, sortDir = self:GetFeedSort()
+    local asc = (sortDir == "ASC")
+
     table.sort(self.deals, function(a, b)
-        if a.estimatedProfit ~= b.estimatedProfit then
-            return a.estimatedProfit > b.estimatedProfit
+        if sortBy == "ILVL" then
+            local ia = a.itemLevel or 0
+            local ib = b.itemLevel or 0
+            if ia ~= ib then
+                return asc and (ia < ib) or (ia > ib)
+            end
+        elseif sortBy == "BUYOUT" then
+            local ba = a.buyoutPrice or 0
+            local bb = b.buyoutPrice or 0
+            if ba ~= bb then
+                return asc and (ba < bb) or (ba > bb)
+            end
+        elseif sortBy == "DISCOUNT" then
+            local da = a.discountPct or 0
+            local db = b.discountPct or 0
+            if da ~= db then
+                return asc and (da < db) or (da > db)
+            end
+        elseif sortBy == "NAME" then
+            local na = (a.itemName or ""):lower()
+            local nb = (b.itemName or ""):lower()
+            if na ~= nb then
+                return asc and (na < nb) or (na > nb)
+            end
+        else
+            -- "PROFIT" (default)
+            local pa = a.estimatedProfit or 0
+            local pb = b.estimatedProfit or 0
+            if pa ~= pb then
+                return asc and (pa < pb) or (pa > pb)
+            end
         end
-        if a.discountPct ~= b.discountPct then
-            return a.discountPct > b.discountPct
+
+        -- Deterministic secondary tie-breakers (strict weak ordering)
+        local pa = a.estimatedProfit or 0
+        local pb = b.estimatedProfit or 0
+        if pa ~= pb then
+            return pa > pb
         end
-        return a.buyoutPrice < b.buyoutPrice
+        local da = a.discountPct or 0
+        local db = b.discountPct or 0
+        if da ~= db then
+            return da > db
+        end
+        local ba = a.buyoutPrice or 0
+        local bb = b.buyoutPrice or 0
+        if ba ~= bb then
+            return ba < bb
+        end
+        local ia = a.itemLevel or 0
+        local ib = b.itemLevel or 0
+        if ia ~= ib then
+            return ia > ib
+        end
+        return (a.key or "") < (b.key or "")
     end)
 end
 

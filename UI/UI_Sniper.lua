@@ -1110,25 +1110,72 @@ function UI:BuildFeedPanel(parent)
     div1:SetPoint("TOPRIGHT", -1, -24)
     div1:SetColorTexture(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
 
-    -- Column headers
+    -- Clickable Sortable Column Headers
     local colBar = CreateFrame("Frame", nil, panel)
     colBar:SetHeight(18)
     colBar:SetPoint("TOPLEFT", 4, -25)
     colBar:SetPoint("TOPRIGHT", -14, -25)
 
-    local function AddFeedCol(fr, en, x, width, align)
-        local fs = UI:BindText(colBar:CreateFontString(nil, "OVERLAY", FONT_SUB), fr, en)
-        fs:SetPoint("LEFT", x, 0)
-        fs:SetWidth(width)
+    self.feedSortButtons = {}
+
+    local function AddSortableFeedCol(sortKey, fr, en, x, width, align, rightClickSortKey)
+        local btn = CreateFrame("Button", nil, colBar)
+        btn:SetPoint("LEFT", x, 0)
+        btn:SetSize(width, 18)
+        btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+        local fs = btn:CreateFontString(nil, "OVERLAY", FONT_SUB)
+        fs:SetAllPoints()
         fs:SetJustifyH(align or "LEFT")
         fs:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+
+        btn.fs = fs
+        btn.sortKey = sortKey
+        btn.rightClickSortKey = rightClickSortKey
+        btn.labelFr = fr
+        btn.labelEn = en
+
+        btn:SetScript("OnEnter", function(self)
+            self.fs:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            local title = Tr(self.labelFr, self.labelEn)
+            GameTooltip:SetText(TrF("Trier par %s", "Sort by %s", title), 0.64, 0.90, 0.21)
+            if self.rightClickSortKey == "DISCOUNT" then
+                GameTooltip:AddLine(Tr("Clic gauche : trier par profit en or (croissant / décroissant).", "Left-click: sort by gold profit (asc / desc)."), 0.85, 0.88, 0.92, true)
+                GameTooltip:AddLine(Tr("Clic droit : trier par % de marge / remise (croissant / décroissant).", "Right-click: sort by % discount / margin (asc / desc)."), 0.8, 0.8, 0.8, true)
+            else
+                GameTooltip:AddLine(Tr("Cliquez pour trier (recliquez pour inverser l'ordre).", "Click to sort (click again to reverse order)."), 0.8, 0.8, 0.8, true)
+            end
+            GameTooltip:AddLine(Tr("L'achat à la molette achète toujours la 1re ligne triée.", "Wheel Fast-Buy always buys the top sorted deal."), 0.55, 0.58, 0.64, true)
+            GameTooltip:Show()
+        end)
+        btn:SetScript("OnLeave", function()
+            GameTooltip:Hide()
+            UI:UpdateFeedSortHeaders()
+        end)
+        btn:SetScript("OnClick", function(self, mouseBtn)
+            if mouseBtn == "RightButton" and self.rightClickSortKey then
+                Scanner:SetFeedSort(self.rightClickSortKey)
+            else
+                Scanner:SetFeedSort(self.sortKey)
+            end
+        end)
+
+        UI.feedSortButtons[#UI.feedSortButtons + 1] = btn
     end
 
-    AddFeedCol("Objet", "Item", 6, 254, "LEFT")
-    AddFeedCol("ilvl", "ilvl", 264, 40, "CENTER")
-    AddFeedCol("Achat", "Buyout", 308, 92, "RIGHT")
-    AddFeedCol("Profit estimé", "Est. Profit", 404, 116, "RIGHT")
-    AddFeedCol("Action", "Action", 526, 72, "CENTER")
+    AddSortableFeedCol("NAME",   "Objet",         "Item",        6,   254, "LEFT")
+    AddSortableFeedCol("ILVL",   "ilvl",          "ilvl",        264, 40,  "CENTER")
+    AddSortableFeedCol("BUYOUT", "Achat",         "Buyout",      308, 92,  "RIGHT")
+    AddSortableFeedCol("PROFIT", "Profit estimé", "Est. Profit", 404, 116, "RIGHT", "DISCOUNT")
+
+    local actionCol = UI:BindText(colBar:CreateFontString(nil, "OVERLAY", FONT_SUB), "Action", "Action")
+    actionCol:SetPoint("LEFT", 526, 0)
+    actionCol:SetWidth(72)
+    actionCol:SetJustifyH("CENTER")
+    actionCol:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+
+    self:UpdateFeedSortHeaders()
 
     -- Scrollable list area
     local listArea = CreateFrame("Frame", nil, panel)
@@ -1350,6 +1397,27 @@ function UI:ScrollFeed(delta)
     local maxOffset = math.max(0, total - visible)
     self.scrollOffset = math.max(0, math.min(maxOffset, self.scrollOffset + delta))
     self:RefreshFeed()
+end
+
+function UI:UpdateFeedSortHeaders()
+    if not self.feedSortButtons then
+        return
+    end
+    local sortBy, sortDir = Scanner:GetFeedSort()
+    local arrow = (sortDir == "ASC") and " ^" or " v"
+    for _, btn in ipairs(self.feedSortButtons) do
+        local base = Tr(btn.labelFr, btn.labelEn)
+        if btn.sortKey == sortBy then
+            btn.fs:SetText(base .. arrow)
+            btn.fs:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+        elseif btn.rightClickSortKey and btn.rightClickSortKey == sortBy then
+            btn.fs:SetText(base .. " %" .. arrow)
+            btn.fs:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+        else
+            btn.fs:SetText(base)
+            btn.fs:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+        end
+    end
 end
 
 function UI:RefreshFeed()

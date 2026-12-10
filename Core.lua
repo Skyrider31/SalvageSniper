@@ -203,6 +203,13 @@ function Core:InitDB()
     if db.settings.autoOpenOnAH == nil then
         db.settings.autoOpenOnAH = true
     end
+    local validFeedSorts = { PROFIT = true, DISCOUNT = true, ILVL = true, BUYOUT = true, NAME = true }
+    if not validFeedSorts[db.settings.feedSortBy] then
+        db.settings.feedSortBy = "PROFIT"
+    end
+    if db.settings.feedSortDir ~= "ASC" and db.settings.feedSortDir ~= "DESC" then
+        db.settings.feedSortDir = "DESC"
+    end
     if db.settings.salvagerHudEnabled == nil then
         db.settings.salvagerHudEnabled = true
     end
