@@ -172,6 +172,19 @@ function Core:InitDB()
         db.globalMargin = clamped
     end
 
+    -- Minimum flat profit floor in silver (0 = disabled, combined with globalMargin %)
+    if type(db.minProfitSilver) ~= "number" then
+        db.minProfitSilver = Data.MIN_PROFIT_SILVER_DEFAULT
+    else
+        local clamped = math.floor(db.minProfitSilver + 0.5)
+        if clamped < Data.MIN_PROFIT_SILVER_MIN then
+            clamped = Data.MIN_PROFIT_SILVER_MIN
+        elseif clamped > Data.MIN_PROFIT_SILVER_MAX then
+            clamped = Data.MIN_PROFIT_SILVER_MAX
+        end
+        db.minProfitSilver = clamped
+    end
+
     for _, bracket in ipairs(Data.BRACKETS) do
         if type(db.brackets[bracket.id]) ~= "table" then
             db.brackets[bracket.id] = {
@@ -622,6 +635,67 @@ function Core:AdjustGlobalMargin(deltaSteps, stepSize)
     return self:SetGlobalMargin(current + step, false)
 end
 
+function Core:GetMinProfitSilver()
+    if self.db and type(self.db.minProfitSilver) == "number" then
+        return self.db.minProfitSilver
+    end
+    return Data.MIN_PROFIT_SILVER_DEFAULT
+end
+
+function Core:GetMinProfitCopper()
+    return self:GetMinProfitSilver() * 100
+end
+
+function Core:SetMinProfitSilver(newSilver, silent)
+    self:EnsureDB()
+    local val = tonumber(newSilver)
+    if not val then
+        return false
+    end
+    val = math.floor(val + 0.5)
+    if val < Data.MIN_PROFIT_SILVER_MIN then
+        val = Data.MIN_PROFIT_SILVER_MIN
+    elseif val > Data.MIN_PROFIT_SILVER_MAX then
+        val = Data.MIN_PROFIT_SILVER_MAX
+    end
+
+    local prev = self.db.minProfitSilver
+    if val == prev then
+        if NS.UI and NS.UI.UpdateMinProfitControl then
+            NS.UI:UpdateMinProfitControl()
+        end
+        return false
+    end
+
+    self.db.minProfitSilver = val
+
+    if not silent and PlaySound then
+        local clickSound = (SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) or 856
+        PlaySound(clickSound, "Master")
+    end
+
+    if NS.Scanner then
+        NS.Scanner:OnGlobalMarginChanged()
+    end
+    if NS.UI then
+        if NS.UI.UpdateMinProfitControl then
+            NS.UI:UpdateMinProfitControl()
+        end
+        NS.UI:RefreshConfigPanel()
+        NS.UI:RefreshFeed()
+    end
+
+    self:Debug(string.format("Profit minimum modifié : %ds", val))
+    return true
+end
+
+function Core:AdjustMinProfitSilver(deltaSteps, stepSize)
+    local current = self:GetMinProfitSilver()
+    local unitStep = stepSize or Data.MIN_PROFIT_SILVER_STEP
+    local step = (deltaSteps or 0) * unitStep
+    return self:SetMinProfitSilver(current + step, false)
+end
+
 function Core:GetSalvagerEVMode()
     local mode = self.db and self.db.settings and self.db.settings.salvagerEvMode
     if mode == "AUTO" or mode == "OFF" or mode == "ALWAYS" then
@@ -678,9 +752,10 @@ function Core:GetBracketMetrics(bracketId, isWeapon)
         return nil, nil, {}, false
     end
     local margin = self:GetGlobalMargin()
+    local minProfitCopper = self:GetMinProfitCopper()
     local useSalvager = self:IsSalvagerEVEnabled()
     local ev, missing, isComplete = Data:CalculateBracketEV(bracketId, self.db.prices, isWeapon, useSalvager)
-    local maxBuyout = Data:CalculateMaxBuyout(ev, margin)
+    local maxBuyout = Data:CalculateMaxBuyout(ev, margin, minProfitCopper)
     return ev, maxBuyout, missing, isComplete
 end
 
@@ -1288,8 +1363,8 @@ function Core:SeedHistoryFromLegacyIfNeeded()
             for matKey, qty in pairs(de.loot) do
                 if qty and qty > 0 then
                     day.loot[matKey] = qty
-                    local unitP = Data:GetMaterialPrice(matKey, self.db.prices)
-                        or Data:GetEffectiveMaterialPrice(matKey, self.db.prices)
+                    local unitP = Data:GetEffectiveMaterialPrice(matKey, self.db.prices)
+                        or Data:GetMaterialPrice(matKey, self.db.prices)
                         or 0
                     lootNet = lootNet + math.floor((unitP * qty * Data.AH_TAX_MULTIPLIER) + 0.5)
                 end
@@ -1512,8 +1587,8 @@ function Core:GetHistorySummary(period)
             for matKey, qty in pairs(de.loot) do
                 if qty and qty > 0 then
                     matMap[matKey] = qty
-                    local unitP = Data:GetMaterialPrice(matKey, self.db.prices)
-                        or Data:GetEffectiveMaterialPrice(matKey, self.db.prices)
+                    local unitP = Data:GetEffectiveMaterialPrice(matKey, self.db.prices)
+                        or Data:GetMaterialPrice(matKey, self.db.prices)
                         or 0
                     lootNet = lootNet + math.floor((unitP * qty * Data.AH_TAX_MULTIPLIER) + 0.5)
                 end
@@ -1697,8 +1772,8 @@ function Core:GetHistorySummary(period)
     for matKey, qty in pairs(matMap) do
         local mat = Data.MATERIALS_BY_KEY[matKey]
         if mat and qty > 0 then
-            local unitP = Data:GetMaterialPrice(matKey, self.db.prices)
-                or Data:GetEffectiveMaterialPrice(matKey, self.db.prices)
+            local unitP = Data:GetEffectiveMaterialPrice(matKey, self.db.prices)
+                or Data:GetMaterialPrice(matKey, self.db.prices)
                 or 0
             local netVal = math.floor((unitP * qty * Data.AH_TAX_MULTIPLIER) + 0.5)
             totalMatNet = totalMatNet + netVal

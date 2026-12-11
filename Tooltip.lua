@@ -209,10 +209,28 @@ function Tooltip:AddDisenchantTooltip(tooltip, itemLink, itemID)
         "|cffD9F99D" .. FormatCoins(evNet) .. "|r",
         0.78, 0.81, 0.85, 1, 1, 1
     )
+    local minProfitCopper = Core:GetMinProfitCopper()
     if maxBuyout and maxBuyout > 0 then
+        local limitLabel
+        if minProfitCopper > 0 then
+            limitLabel = TrF(
+                "Achat max Sniper (-%d%%, min +%s) :",
+                "Sniper max buyout (-%d%%, min +%s):",
+                Core:GetGlobalMargin(),
+                FormatCoins(minProfitCopper)
+            )
+        else
+            limitLabel = TrF("Achat max Sniper (-%d%%) :", "Sniper max buyout (-%d%%):", Core:GetGlobalMargin())
+        end
         tooltip:AddDoubleLine(
-            TrF("Achat max Sniper (-%d%%) :", "Sniper max buyout (-%d%%):", Core:GetGlobalMargin()),
+            limitLabel,
             FormatCoins(maxBuyout),
+            0.78, 0.81, 0.85, 1, 1, 1
+        )
+    elseif maxBuyout == 0 and minProfitCopper > 0 then
+        tooltip:AddDoubleLine(
+            Tr("Achat max Sniper :", "Sniper max buyout:"),
+            TrF("|cffEF4444Sous profit min (+%s)|r", "|cffEF4444Below min profit (+%s)|r", FormatCoins(minProfitCopper)),
             0.78, 0.81, 0.85, 1, 1, 1
         )
     end

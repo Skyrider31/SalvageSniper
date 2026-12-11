@@ -292,23 +292,23 @@ function UI:BuildConfigPanel(parent)
     ApplyDarkBackdrop(container, COLORS.surface, COLORS.border)
     self.configContainer = container
 
-    -- Collapsible Header Button (left side; stops before the weapons/jewelry toggle & global margin widget)
+    -- Collapsible Header Button (left side; stops before weapons toggle, min profit, and global margin widgets)
     local toggleHeader = CreateFrame("Button", nil, container)
     toggleHeader:SetHeight(24)
     toggleHeader:SetPoint("TOPLEFT", 0, 0)
-    toggleHeader:SetPoint("TOPRIGHT", -286, 0)
+    toggleHeader:SetPoint("TOPRIGHT", -354, 0)
 
     local chevron = toggleHeader:CreateFontString(nil, "OVERLAY", FONT_TEXT)
     chevron:SetPoint("LEFT", 8, 0)
     chevron:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
     self.configChevron = chevron
 
-    local headerTitle = self:BindText(toggleHeader:CreateFontString(nil, "OVERLAY", FONT_TEXT), "Configuration des tranches d'ilvl", "ilvl Bracket Configuration")
+    local headerTitle = self:BindText(toggleHeader:CreateFontString(nil, "OVERLAY", FONT_TEXT), "Tranches d'ilvl", "ilvl Brackets")
     headerTitle:SetPoint("LEFT", chevron, "RIGHT", 6, 0)
     headerTitle:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
 
     local activeSummary = toggleHeader:CreateFontString(nil, "OVERLAY", FONT_SUB)
-    activeSummary:SetPoint("LEFT", headerTitle, "RIGHT", 8, 0)
+    activeSummary:SetPoint("LEFT", headerTitle, "RIGHT", 6, 0)
     activeSummary:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
     self.configSummary = activeSummary
 
@@ -317,18 +317,156 @@ function UI:BuildConfigPanel(parent)
         UI:ApplyConfigCollapsedState()
     end)
 
-    -- Global Margin Stepper + Direct Manual Input: Marge : [-] [ 20 % ] [+]
+    -- Global Margin Stepper + Direct Manual Input: Marge: [-] [ 20 % ] [+]
     -- Click value to type any exact % (0..80), +/- or wheel for 5% steps (Shift for 1% steps)
     local marginWidget = CreateFrame("Frame", nil, container)
-    marginWidget:SetSize(172, 20)
+    marginWidget:SetSize(148, 20)
     marginWidget:SetPoint("TOPRIGHT", -6, -2)
     marginWidget:EnableMouse(true)
     marginWidget:EnableMouseWheel(true)
     self.marginWidget = marginWidget
 
+    -- Minimum Flat Profit Filter (Silver, combined with Margin %): Min: [ 0 s ]
+    -- 0 = disabled; click to type exact silver amount or scroll (+/-5s, Shift +/-1s)
+    local minProfitWidget = CreateFrame("Frame", nil, container)
+    minProfitWidget:SetSize(96, 20)
+    minProfitWidget:SetPoint("RIGHT", marginWidget, "LEFT", -6, 0)
+    minProfitWidget:EnableMouse(true)
+    minProfitWidget:EnableMouseWheel(true)
+    self.minProfitWidget = minProfitWidget
+
+    local function ShowMinProfitTooltip(owner)
+        local curSilver = Core:GetMinProfitSilver()
+        local curCopper = curSilver * 100
+        GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+        if curSilver > 0 then
+            GameTooltip:SetText(TrF("Profit minimum (%s)", "Minimum Profit (%s)", Data:FormatMoney(curCopper)), 0.64, 0.90, 0.21)
+        else
+            GameTooltip:SetText(Tr("Profit minimum (désactivé)", "Minimum Profit (Off)"), 0.64, 0.90, 0.21)
+        end
+        GameTooltip:AddLine(Tr("Cumulé avec la Marge % : un objet doit respecter la marge % ET rapporter au moins ce montant net.", "Combined with Margin %: an item must satisfy BOTH the margin % AND at least this flat profit."), 0.85, 0.88, 0.92, true)
+        GameTooltip:AddLine(Tr("Utile pour ignorer les petits profits qui consomment le temps du Salvateur.", "Useful to skip low-silver flips that eat up Arcane Salvager time."), 0.72, 0.76, 0.82, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(Tr("Cliquez pour saisir un montant en pièces d'argent (0 = désactivé, ex. 15 = 15s, 100 = 1g).", "Click to type a silver amount (0 = off, e.g. 15 = 15s, 100 = 1g)."), 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine(Tr("Molette : crans de 5s (Shift + molette : 1s).", "Mousewheel: 5s steps (Shift + wheel: 1s)."), 0.6, 0.63, 0.68, true)
+        GameTooltip:Show()
+    end
+
+    local function StepMinProfit(dir, tooltipOwner)
+        if UI.minProfitEditBox and UI.minProfitEditBox:HasFocus() then
+            UI.minProfitEditBox:ClearFocus()
+        end
+        local step = (IsShiftKeyDown and IsShiftKeyDown()) and 1 or Data.MIN_PROFIT_SILVER_STEP
+        Core:AdjustMinProfitSilver(dir, step)
+        if GameTooltip:IsOwned(minProfitWidget)
+            or (UI.minProfitValueBox and GameTooltip:IsOwned(UI.minProfitValueBox))
+            or (UI.minProfitEditBox and GameTooltip:IsOwned(UI.minProfitEditBox))
+            or (tooltipOwner and GameTooltip:IsOwned(tooltipOwner)) then
+            ShowMinProfitTooltip(tooltipOwner or UI.minProfitValueBox or minProfitWidget)
+        end
+    end
+
+    minProfitWidget:SetScript("OnMouseWheel", function(_, delta)
+        if delta > 0 then
+            StepMinProfit(1)
+        elseif delta < 0 then
+            StepMinProfit(-1)
+        end
+    end)
+
+    local minValueBox = CreateFrame("Frame", nil, minProfitWidget, BACKDROP_TEMPLATE)
+    minValueBox:SetSize(56, 20)
+    minValueBox:SetPoint("RIGHT", 0, 0)
+    ApplyDarkBackdrop(minValueBox, COLORS.bg, COLORS.border)
+    minValueBox:EnableMouse(true)
+    minValueBox:EnableMouseWheel(true)
+
+    local silverUnitText = minValueBox:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    silverUnitText:SetPoint("RIGHT", -5, 0)
+    silverUnitText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+    silverUnitText:SetText("s")
+
+    local minProfitEditBox = CreateFrame("EditBox", nil, minValueBox)
+    minProfitEditBox:SetPoint("TOPLEFT", 4, 0)
+    minProfitEditBox:SetPoint("BOTTOMRIGHT", silverUnitText, "BOTTOMLEFT", -2, 0)
+    minProfitEditBox:SetAutoFocus(false)
+    minProfitEditBox:SetNumeric(true)
+    minProfitEditBox:SetMaxLetters(4)
+    minProfitEditBox:SetJustifyH("RIGHT")
+    minProfitEditBox:SetFontObject(FONT_TEXT)
+    minProfitEditBox:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+    minProfitEditBox:SetText("0")
+    minProfitEditBox:EnableMouseWheel(true)
+
+    self.minProfitValueBox = minValueBox
+    self.minProfitEditBox = minProfitEditBox
+
+    local function CommitMinProfit(editBox)
+        local raw = editBox:GetText() or ""
+        local parsed = tonumber(raw)
+        if parsed ~= nil then
+            Core:SetMinProfitSilver(parsed, false)
+        elseif raw == "" then
+            Core:SetMinProfitSilver(0, false)
+        end
+        UI:UpdateMinProfitControl()
+    end
+
+    minProfitEditBox:SetScript("OnEditFocusGained", function(self)
+        minValueBox:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+        self:SetText(tostring(Core:GetMinProfitSilver()))
+        self:HighlightText()
+    end)
+    minProfitEditBox:SetScript("OnEditFocusLost", function(self)
+        minValueBox:SetBackdropBorderColor(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+        CommitMinProfit(self)
+    end)
+    minProfitEditBox:SetScript("OnEnterPressed", function(self)
+        CommitMinProfit(self)
+        self:ClearFocus()
+    end)
+    minProfitEditBox:SetScript("OnEscapePressed", function(self)
+        self:SetText(tostring(Core:GetMinProfitSilver()))
+        self:ClearFocus()
+    end)
+    minProfitEditBox:SetScript("OnEnter", function()
+        minValueBox:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+        ShowMinProfitTooltip(minValueBox)
+    end)
+    minProfitEditBox:SetScript("OnLeave", function(self)
+        if not self:HasFocus() then
+            minValueBox:SetBackdropBorderColor(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+        end
+        GameTooltip:Hide()
+    end)
+    minProfitEditBox:SetScript("OnMouseWheel", function(_, delta)
+        StepMinProfit(delta > 0 and 1 or -1, minValueBox)
+    end)
+
+    minValueBox:SetScript("OnMouseDown", function()
+        minProfitEditBox:SetFocus()
+    end)
+    minValueBox:SetScript("OnEnter", function(self)
+        self:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+        ShowMinProfitTooltip(self)
+    end)
+    minValueBox:SetScript("OnLeave", function(self)
+        if not minProfitEditBox:HasFocus() then
+            self:SetBackdropBorderColor(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+        end
+        GameTooltip:Hide()
+    end)
+    minValueBox:SetScript("OnMouseWheel", function(self, delta)
+        StepMinProfit(delta > 0 and 1 or -1, self)
+    end)
+
+    local minProfitLabel = self:BindText(minProfitWidget:CreateFontString(nil, "OVERLAY", FONT_SUB), "Min:", "Min:")
+    minProfitLabel:SetPoint("RIGHT", minValueBox, "LEFT", -4, 0)
+    minProfitLabel:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+
     -- Toggle pill: Include disenchantable green weapons & jewelry (+ Armes/Bij. / + Wep/Jewel)
-    local snipeWeaponsBtn = self:BindText(CreateFlatButton(container, 96, 20, "+ Armes/Bij."), "+ Armes/Bij.", "+ Wep/Jewel")
-    snipeWeaponsBtn:SetPoint("RIGHT", marginWidget, "LEFT", -8, 0)
+    local snipeWeaponsBtn = self:BindText(CreateFlatButton(container, 88, 20, "+ Armes/Bij."), "+ Armes/Bij.", "+ Wep/Jewel")
+    snipeWeaponsBtn:SetPoint("RIGHT", minProfitWidget, "LEFT", -6, 0)
     snipeWeaponsBtn.onEnterTooltip = function(self)
         local active = Core.db and Core.db.settings and Core.db.settings.snipeWeapons
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -395,7 +533,7 @@ function UI:BuildConfigPanel(parent)
     self.marginPlusBtn = plusBtn
 
     local valueBox = CreateFrame("Frame", nil, marginWidget, BACKDROP_TEMPLATE)
-    valueBox:SetSize(52, 20)
+    valueBox:SetSize(46, 20)
     valueBox:SetPoint("RIGHT", plusBtn, "LEFT", -3, 0)
     ApplyDarkBackdrop(valueBox, COLORS.bg, COLORS.border)
     valueBox:EnableMouse(true)
@@ -491,8 +629,8 @@ function UI:BuildConfigPanel(parent)
     minusBtn.onEnterTooltip = ShowMarginTooltip
     self.marginMinusBtn = minusBtn
 
-    local marginLabel = self:BindText(marginWidget:CreateFontString(nil, "OVERLAY", FONT_SUB), "Marge :", "Margin:")
-    marginLabel:SetPoint("RIGHT", minusBtn, "LEFT", -5, 0)
+    local marginLabel = self:BindText(marginWidget:CreateFontString(nil, "OVERLAY", FONT_SUB), "Marge:", "Margin:")
+    marginLabel:SetPoint("RIGHT", minusBtn, "LEFT", -4, 0)
     marginLabel:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
 
     -- Divider line below header
@@ -628,14 +766,26 @@ function UI:BuildConfigPanel(parent)
                 )
             end
             local ev, maxB = Core:GetBracketMetrics(bracket.id, false)
+            local minProfitCopper = Core:GetMinProfitCopper()
+            local ruleSuffix = (minProfitCopper > 0)
+                and string.format("-%d%%, min +%s", Core:GetGlobalMargin(), Data:FormatMoney(minProfitCopper))
+                or string.format("-%d%%", Core:GetGlobalMargin())
             GameTooltip:AddLine(" ")
             GameTooltip:AddDoubleLine(Tr("EV Armure (x0.95)", "Armor EV (x0.95)"), Data:FormatMoney(ev), 0.64, 0.90, 0.21, 1, 1, 1)
-            GameTooltip:AddDoubleLine(TrF("Achat max Armure (-%d%%)", "Armor Max Buyout (-%d%%)", Core:GetGlobalMargin()), Data:FormatMoney(maxB), 0.9, 0.9, 0.9, 1, 1, 1)
+            GameTooltip:AddDoubleLine(
+                TrF("Achat max Armure (%s)", "Armor Max Buyout (%s)", ruleSuffix),
+                (ev and maxB == 0 and minProfitCopper > 0) and Tr("|cffEF4444— (< min)|r", "|cffEF4444— (< min)|r") or Data:FormatMoney(maxB),
+                0.9, 0.9, 0.9, 1, 1, 1
+            )
             if Core.db and Core.db.settings and Core.db.settings.snipeWeapons then
                 local evW, maxW = Core:GetBracketMetrics(bracket.id, true)
                 GameTooltip:AddLine(" ")
                 GameTooltip:AddDoubleLine(Tr("EV Arme 75% Ess. (x0.95)", "Weapon EV 75% Ess. (x0.95)"), Data:FormatMoney(evW), 0.96, 0.62, 0.04, 1, 1, 1)
-                GameTooltip:AddDoubleLine(TrF("Achat max Arme (-%d%%)", "Weapon Max Buyout (-%d%%)", Core:GetGlobalMargin()), Data:FormatMoney(maxW), 0.9, 0.9, 0.9, 1, 1, 1)
+                GameTooltip:AddDoubleLine(
+                    TrF("Achat max Arme (%s)", "Weapon Max Buyout (%s)", ruleSuffix),
+                    (evW and maxW == 0 and minProfitCopper > 0) and Tr("|cffEF4444— (< min)|r", "|cffEF4444— (< min)|r") or Data:FormatMoney(maxW),
+                    0.9, 0.9, 0.9, 1, 1, 1
+                )
             end
             GameTooltip:Show()
         end)
@@ -671,6 +821,20 @@ function UI:UpdateMarginControl()
             self.marginPlusBtn:SetStyle(COLORS.bg, COLORS.bg, COLORS.border, COLORS.border, COLORS.dim)
         else
             self.marginPlusBtn:SetStyle(COLORS.bg, COLORS.accentFill, COLORS.border, COLORS.accent, COLORS.text)
+        end
+    end
+end
+
+function UI:UpdateMinProfitControl()
+    local minSilver = Core:GetMinProfitSilver()
+    if self.minProfitEditBox then
+        if not self.minProfitEditBox:HasFocus() then
+            self.minProfitEditBox:SetText(tostring(minSilver))
+        end
+        if minSilver > 0 then
+            self.minProfitEditBox:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+        else
+            self.minProfitEditBox:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
         end
     end
 end
@@ -726,7 +890,11 @@ function UI:RefreshConfigPanel()
                 evStr = evStr .. " |cffF59E0B*|r"
             end
             row.evText:SetText(evStr)
-            row.maxText:SetText(Data:FormatMoney(maxBuyout))
+            if ev and maxBuyout == 0 and Core:GetMinProfitCopper() > 0 then
+                row.maxText:SetText("|cff6B7280— (< min)|r")
+            else
+                row.maxText:SetText(Data:FormatMoney(maxBuyout))
+            end
         end
     end
 

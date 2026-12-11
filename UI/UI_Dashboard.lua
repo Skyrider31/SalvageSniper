@@ -647,15 +647,15 @@ function UI:BuildDashboardTab(parent)
     self:BindText(mCol1, "Composant", "Material")
 
     local mCol2 = matHdr:CreateFontString(nil, "OVERLAY", FONT_SUB)
-    mCol2:SetPoint("RIGHT", -94, 0)
-    mCol2:SetWidth(38)
+    mCol2:SetPoint("RIGHT", -90, 0)
+    mCol2:SetWidth(48)
     mCol2:SetJustifyH("RIGHT")
     mCol2:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
     self:BindText(mCol2, "Qté", "Qty")
 
     local mCol3 = matHdr:CreateFontString(nil, "OVERLAY", FONT_SUB)
     mCol3:SetPoint("RIGHT", -6, 0)
-    mCol3:SetWidth(84)
+    mCol3:SetWidth(80)
     mCol3:SetJustifyH("RIGHT")
     mCol3:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
     self:BindText(mCol3, "Valeur (-5%)", "Net (-5%)")
@@ -696,22 +696,22 @@ function UI:BuildDashboardTab(parent)
 
         local name = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
         name:SetPoint("LEFT", icon, "RIGHT", 6, 0)
-        name:SetPoint("RIGHT", row, "RIGHT", -136, 0)
+        name:SetPoint("RIGHT", row, "RIGHT", -142, 0)
         name:SetJustifyH("LEFT")
         name:SetWordWrap(false)
         name:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
         row.name = name
 
         local qty = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
-        qty:SetPoint("RIGHT", -94, 0)
-        qty:SetWidth(38)
+        qty:SetPoint("RIGHT", -90, 0)
+        qty:SetWidth(48)
         qty:SetJustifyH("RIGHT")
         qty:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
         row.qty = qty
 
         local val = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
         val:SetPoint("RIGHT", -6, 0)
-        val:SetWidth(84)
+        val:SetWidth(80)
         val:SetJustifyH("RIGHT")
         row.val = val
 

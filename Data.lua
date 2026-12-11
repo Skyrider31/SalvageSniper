@@ -52,6 +52,10 @@ Data.GLOBAL_MARGIN_MIN = 0
 Data.GLOBAL_MARGIN_MAX = 80
 Data.GLOBAL_MARGIN_STEP = 5
 Data.GLOBAL_MARGIN_DEFAULT = 20
+Data.MIN_PROFIT_SILVER_MIN = 0
+Data.MIN_PROFIT_SILVER_MAX = 9999
+Data.MIN_PROFIT_SILVER_STEP = 5
+Data.MIN_PROFIT_SILVER_DEFAULT = 0
 Data.ARMOR_CLASS_ID = (Enum and Enum.ItemClass and Enum.ItemClass.Armor) or 4
 Data.WEAPON_CLASS_ID = (Enum and Enum.ItemClass and Enum.ItemClass.Weapon) or 2
 Data.QUALITY_UNCOMMON = (Enum and Enum.ItemQuality and Enum.ItemQuality.Uncommon) or 2
@@ -223,12 +227,12 @@ Data.BRACKETS = {
         components = {
             { key = "soul_dust",        coeff = 3.0,          baseCoeff = 2.625,          prob = 75, displayKey = "soul_dust",        displayAvg = 3.0,  baseDisplayAvg = 2.625 },
             { key = "greater_mystic",   coeff = THIRD * 0.4,  baseCoeff = THIRD * 0.3,    prob = 20, displayKey = "lesser_mystic",    displayAvg = 0.4,  baseDisplayAvg = 0.3   },
-            { key = "small_glimmering", coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_glimmering", displayAvg = 0.05, baseDisplayAvg = 0.05  },
+            { key = "small_glowing",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_glowing",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
         weaponComponents = {
             { key = "soul_dust",        coeff = 0.8,          baseCoeff = 0.7,            prob = 20, displayKey = "soul_dust",        displayAvg = 0.8,  baseDisplayAvg = 0.7   },
             { key = "greater_mystic",   coeff = THIRD * 1.5,  baseCoeff = THIRD * 1.125,  prob = 75, displayKey = "lesser_mystic",    displayAvg = 1.5,  baseDisplayAvg = 1.125 },
-            { key = "small_glimmering", coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_glimmering", displayAvg = 0.05, baseDisplayAvg = 0.05  },
+            { key = "small_glowing",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_glowing",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
     },
     {
@@ -265,12 +269,12 @@ Data.BRACKETS = {
         components = {
             { key = "vision_dust",      coeff = 3.0,          baseCoeff = 2.625,          prob = 75, displayKey = "vision_dust",      displayAvg = 3.0,  baseDisplayAvg = 2.625 },
             { key = "greater_nether",   coeff = THIRD * 0.4,  baseCoeff = THIRD * 0.3,    prob = 20, displayKey = "lesser_nether",    displayAvg = 0.4,  baseDisplayAvg = 0.3   },
-            { key = "small_glowing",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_glowing",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
+            { key = "small_radiant",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_radiant",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
         weaponComponents = {
             { key = "vision_dust",      coeff = 0.8,          baseCoeff = 0.7,            prob = 20, displayKey = "vision_dust",      displayAvg = 0.8,  baseDisplayAvg = 0.7   },
             { key = "greater_nether",   coeff = THIRD * 1.5,  baseCoeff = THIRD * 1.125,  prob = 75, displayKey = "lesser_nether",    displayAvg = 1.5,  baseDisplayAvg = 1.125 },
-            { key = "small_glowing",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_glowing",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
+            { key = "small_radiant",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_radiant",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
     },
     {
@@ -307,12 +311,12 @@ Data.BRACKETS = {
         components = {
             { key = "dream_dust",       coeff = 3.0,          baseCoeff = 2.625,          prob = 75, displayKey = "dream_dust",       displayAvg = 3.0,  baseDisplayAvg = 2.625 },
             { key = "greater_eternal",  coeff = THIRD * 0.4,  baseCoeff = THIRD * 0.3,    prob = 20, displayKey = "lesser_eternal",   displayAvg = 0.4,  baseDisplayAvg = 0.3   },
-            { key = "small_radiant",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_radiant",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
+            { key = "small_brilliant",  coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_brilliant",  displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
         weaponComponents = {
             { key = "dream_dust",       coeff = 0.8,          baseCoeff = 0.7,            prob = 20, displayKey = "dream_dust",       displayAvg = 0.8,  baseDisplayAvg = 0.7   },
             { key = "greater_eternal",  coeff = THIRD * 1.5,  baseCoeff = THIRD * 1.125,  prob = 75, displayKey = "lesser_eternal",   displayAvg = 1.5,  baseDisplayAvg = 1.125 },
-            { key = "small_radiant",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_radiant",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
+            { key = "small_brilliant",  coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_brilliant",  displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
     },
     {
@@ -809,8 +813,10 @@ function Data:CalculateRareEV(itemLevel, pricesTable)
     return math.floor((unitPrice * self.AH_TAX_MULTIPLIER) + 0.5), shardKey
 end
 
---- Calculates maximum buyout price for a given EV and margin percentage.
-function Data:CalculateMaxBuyout(evCopper, marginPercent)
+--- Calculates maximum buyout price for a given EV, margin percentage, and optional minimum flat profit (copper).
+--- Both constraints are combined: buyout <= EV * (1 - margin%) AND buyout <= EV - minProfitCopper.
+--- Returns 0 when EV cannot satisfy minProfitCopper (so no auction qualifies).
+function Data:CalculateMaxBuyout(evCopper, marginPercent, minProfitCopper)
     if not evCopper or evCopper <= 0 then
         return nil
     end
@@ -820,7 +826,18 @@ function Data:CalculateMaxBuyout(evCopper, marginPercent)
     elseif margin > 99 then
         margin = 99
     end
-    return math.floor((evCopper * (1 - (margin / 100))) + 0.5)
+    local maxByMargin = math.floor((evCopper * (1 - (margin / 100))) + 0.5)
+    local minProfit = tonumber(minProfitCopper) or 0
+    if minProfit > 0 then
+        local maxByProfit = math.floor((evCopper - minProfit) + 0.5)
+        if maxByProfit < maxByMargin then
+            maxByMargin = maxByProfit
+        end
+    end
+    if maxByMargin < 0 then
+        return 0
+    end
+    return maxByMargin
 end
 
 --- Calculates estimated profit (copper) and profit percentage relative to EV and buyout.

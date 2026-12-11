@@ -792,8 +792,8 @@ function Disenchant:CollectDELootDelta()
         if d > 0 then
             s.loot[matKey] = (s.loot[matKey] or 0) + d
             gainedDeltas[matKey] = d
-            local unitP = Data:GetMaterialPrice(matKey, Core.db.prices)
-                or Data:GetEffectiveMaterialPrice(matKey, Core.db.prices)
+            local unitP = Data:GetEffectiveMaterialPrice(matKey, Core.db.prices)
+                or Data:GetMaterialPrice(matKey, Core.db.prices)
                 or 0
             gainedNet = gainedNet + math.floor((unitP * d * Data.AH_TAX_MULTIPLIER) + 0.5)
             gainedAny = true
@@ -826,7 +826,9 @@ function Disenchant:GetSessionSummary()
     for _, mat in ipairs(Data.MATERIALS) do
         local qty = s.loot[mat.key] or 0
         if qty > 0 then
-            local unitPrice = Data:GetMaterialPrice(mat.key, Core.db.prices) or 0
+            local unitPrice = Data:GetEffectiveMaterialPrice(mat.key, Core.db.prices)
+                or Data:GetMaterialPrice(mat.key, Core.db.prices)
+                or 0
             local gross = unitPrice * qty
             local net = math.floor((gross * Data.AH_TAX_MULTIPLIER) + 0.5)
             totalUnits = totalUnits + qty

@@ -457,7 +457,7 @@ function Scanner:OnGlobalMarginChanged()
     local filtered = {}
     for _, deal in ipairs(self.deals) do
         local ev, maxBuyout = Core:GetBracketMetrics(deal.bracketId, deal.isWeapon)
-        if ev and maxBuyout and deal.buyoutPrice <= maxBuyout then
+        if ev and maxBuyout and maxBuyout > 0 and deal.buyoutPrice <= maxBuyout then
             local profitCopper, discountPct, roiPct = Data:CalculateProfit(ev, deal.buyoutPrice)
             deal.ev = ev
             deal.maxBuyout = maxBuyout
@@ -473,22 +473,29 @@ end
 
 local function GetHighestEnabledMaxBuyout(includeWeapons)
     local highest = 0
+    local hasAnyComputed = false
     for _, bracket in ipairs(Data.BRACKETS) do
         local cfg = Core:GetBracketConfig(bracket.id)
         if cfg and cfg.enabled then
             local _, maxB = Core:GetBracketMetrics(bracket.id, false)
-            if maxB and maxB > highest then
-                highest = maxB
+            if maxB ~= nil then
+                hasAnyComputed = true
+                if maxB > highest then
+                    highest = maxB
+                end
             end
             if includeWeapons then
                 local _, maxW = Core:GetBracketMetrics(bracket.id, true)
-                if maxW and maxW > highest then
-                    highest = maxW
+                if maxW ~= nil then
+                    hasAnyComputed = true
+                    if maxW > highest then
+                        highest = maxW
+                    end
                 end
             end
         end
     end
-    return highest
+    return highest, hasAnyComputed
 end
 
 -- ============================================================================
@@ -1022,7 +1029,7 @@ local function EvaluateModernCandidateFromCache(ik, minPrice, isWeapon)
             return false, nil
         end
         local ev, maxBuyout = Core:GetBracketMetrics(itemBracket.id, isWeapon)
-        if ev and maxBuyout and minPrice <= maxBuyout then
+        if ev and maxBuyout and maxBuyout > 0 and minPrice <= maxBuyout then
             return true, (ev - minPrice)
         end
         return false, nil
@@ -1214,7 +1221,7 @@ function Scanner:OnModernBrowseResultsUpdated(isAdded, addedResults)
         local startIdx = self.modernBrowseCursor + 1
         local totalLoaded = #allResults
         local includeWeapons = Core.db and Core.db.settings and Core.db.settings.snipeWeapons and true or false
-        local highestMaxBuyout = GetHighestEnabledMaxBuyout(includeWeapons)
+        local highestMaxBuyout, hasAnyMax = GetHighestEnabledMaxBuyout(includeWeapons)
         local validArmorCount = 0
         local seenKeys = {}
         for _, c in ipairs(self.modernCandidateQueue) do
@@ -1234,7 +1241,7 @@ function Scanner:OnModernBrowseResultsUpdated(isAdded, addedResults)
                 local isEligible, isWeapon = Data:IsEligibleSnipeClass(ik.itemID, includeWeapons)
                 if isEligible and not Data:IsNonDisenchantable(ik.itemID) then
                     validArmorCount = validArmorCount + 1
-                    if highestMaxBuyout <= 0 or minPrice <= highestMaxBuyout then
+                    if (not hasAnyMax) or (highestMaxBuyout > 0 and minPrice <= highestMaxBuyout) then
                         local shouldInspect, estProfit = EvaluateModernCandidateFromCache(ik, minPrice, isWeapon)
                         if shouldInspect then
                             local sig = string.format("%d:%d:%d", ik.itemID, ik.itemLevel or 0, ik.itemSuffix or 0)
@@ -1388,7 +1395,7 @@ function Scanner:OnModernItemSearchUpdated(eventItemKey)
                 local cfg = Core:GetBracketConfig(itemBracket.id)
                 if cfg and cfg.enabled then
                     local ev, maxBuyout = Core:GetBracketMetrics(itemBracket.id, isWeapon)
-                    if ev and maxBuyout and info.buyoutAmount <= maxBuyout then
+                    if ev and maxBuyout and maxBuyout > 0 and info.buyoutAmount <= maxBuyout then
                         local profitCopper, discountPct, roiPct = Data:CalculateProfit(ev, info.buyoutAmount)
                         local dealKey = "ah:" .. tostring(info.auctionID)
                         local itemName, _, _, _, _, _, _, _, _, itemTexture = Data.GetItemInfo(lookupTarget)
@@ -1875,7 +1882,7 @@ function Scanner:HandleLegacySniperListUpdate()
                 local bracketCfg = Core:GetBracketConfig(itemBracket.id)
                 if bracketCfg and bracketCfg.enabled then
                     local ev, maxBuyout = Core:GetBracketMetrics(itemBracket.id, isWeapon)
-                    if ev and maxBuyout and buyoutPrice <= maxBuyout then
+                    if ev and maxBuyout and maxBuyout > 0 and buyoutPrice <= maxBuyout then
                         local profitCopper, discountPct, roiPct = Data:CalculateProfit(ev, buyoutPrice)
                         local baseSig = string.format("%d:%d:%s:%d", resolvedID, buyoutPrice, owner or "", count or 1)
                         local occ = (sigOccurrence[baseSig] or 0) + 1
