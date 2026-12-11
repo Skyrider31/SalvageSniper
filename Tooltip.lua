@@ -158,8 +158,8 @@ function Tooltip:AddDisenchantTooltip(tooltip, itemLink, itemID)
         return
     end
 
-    local isValidArmor, itemLevel, bracket = Data:ValidateArmorItem(lookup)
-    if not isValidArmor or not bracket then
+    local isValidItem, itemLevel, bracket, isWeapon = Data:ValidateSnipeItem(lookup, nil, true)
+    if not isValidItem or not bracket then
         return
     end
 
@@ -169,24 +169,32 @@ function Tooltip:AddDisenchantTooltip(tooltip, itemLink, itemID)
     tooltip.ssProcessed = true
 
     -- Separator + Lime Green Header
+    local useSalvager = Core:IsSalvagerEVEnabled()
+    local modeTag = useSalvager and "Arcane Salvager" or Tr("Base sans Salvateur", "Base / No Salvager")
     tooltip:AddLine(" ")
-    tooltip:AddLine(Tr("|cffA3E635SalvageSniper — Désenchantement (Arcane Salvager)|r", "|cffA3E635SalvageSniper — Disenchant (Arcane Salvager)|r"))
+    if isWeapon then
+        tooltip:AddLine(TrF("|cffA3E635SalvageSniper — Désenchantement Arme (%s)|r", "|cffA3E635SalvageSniper — Weapon Disenchant (%s)|r", modeTag))
+    else
+        tooltip:AddLine(TrF("|cffA3E635SalvageSniper — Désenchantement (%s)|r", "|cffA3E635SalvageSniper — Disenchant (%s)|r", modeTag))
+    end
 
-    local evNet, maxBuyout = Core:GetBracketMetrics(bracket.id)
+    local evNet, maxBuyout = Core:GetBracketMetrics(bracket.id, isWeapon)
     if not evNet or evNet <= 0 then
         tooltip:AddLine(Tr("Prix HV manquants (ouvre l'HV > MAJ Compos)", "Missing AH prices (open AH > Scan Mats)"), 0.61, 0.64, 0.69)
         tooltip:Show()
         return
     end
 
-    -- Drop probabilities & average quantities (+50% Arcane Salvager)
-    for _, comp in ipairs(bracket.components) do
+    -- Drop probabilities & average quantities (Arcane Salvager: +1 max bound on Dust & Essence; Base otherwise)
+    local comps = (isWeapon and bracket.weaponComponents) or bracket.components
+    for _, comp in ipairs(comps) do
         local displayKey = comp.displayKey or comp.key
         local matName = Data:GetMaterialDisplayName(displayKey)
         local prob = comp.prob or 0
-        local avg = comp.displayAvg or comp.coeff
+        local activeCoeff = useSalvager and comp.coeff or (comp.baseCoeff or comp.coeff)
+        local avg = useSalvager and (comp.displayAvg or activeCoeff) or (comp.baseDisplayAvg or activeCoeff)
         local unitEffPrice = Data:GetEffectiveMaterialPrice(comp.key, Core.db and Core.db.prices)
-        local contribNet = unitEffPrice and math.floor((unitEffPrice * comp.coeff * Data.AH_TAX_MULTIPLIER) + 0.5) or nil
+        local contribNet = unitEffPrice and math.floor((unitEffPrice * activeCoeff * Data.AH_TAX_MULTIPLIER) + 0.5) or nil
 
         tooltip:AddDoubleLine(
             TrF("  %d%% %s |cff9CA3AF(moy. %s)|r", "  %d%% %s |cff9CA3AF(avg. %s)|r", prob, matName, FormatAvgQty(avg)),

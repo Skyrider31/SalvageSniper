@@ -203,6 +203,13 @@ function Core:InitDB()
     if db.settings.autoOpenOnAH == nil then
         db.settings.autoOpenOnAH = true
     end
+    if db.settings.snipeWeapons == nil then
+        db.settings.snipeWeapons = false
+    end
+    local validSalvagerEvModes = { ALWAYS = true, AUTO = true, OFF = true }
+    if not validSalvagerEvModes[db.settings.salvagerEvMode] then
+        db.settings.salvagerEvMode = "ALWAYS"
+    end
     local validFeedSorts = { PROFIT = true, DISCOUNT = true, ILVL = true, BUYOUT = true, NAME = true }
     if not validFeedSorts[db.settings.feedSortBy] then
         db.settings.feedSortBy = "PROFIT"
@@ -363,6 +370,8 @@ function Core:InitDB()
         }
     end
 
+    local nowTs = time()
+    local todayKey = self:GetDateKey(nowTs)
     if type(cdb.deSession) ~= "table" then
         cdb.deSession = {
             disenchanted = 0,
@@ -371,7 +380,12 @@ function Core:InitDB()
             npcValue = 0,
             spent = 0,
             boughtCount = 0,
-            startedAt = time(),
+            matchedSpent = 0,
+            matchedCount = 0,
+            pendingCostQueue = {},
+            startedAt = nowTs,
+            lastActivityAt = nowTs,
+            dateKey = todayKey,
         }
     else
         cdb.deSession.disenchanted = cdb.deSession.disenchanted or 0
@@ -382,7 +396,14 @@ function Core:InitDB()
         cdb.deSession.npcValue = cdb.deSession.npcValue or 0
         cdb.deSession.spent = cdb.deSession.spent or 0
         cdb.deSession.boughtCount = cdb.deSession.boughtCount or 0
-        cdb.deSession.startedAt = cdb.deSession.startedAt or time()
+        cdb.deSession.matchedSpent = cdb.deSession.matchedSpent or 0
+        cdb.deSession.matchedCount = cdb.deSession.matchedCount or 0
+        if type(cdb.deSession.pendingCostQueue) ~= "table" then
+            cdb.deSession.pendingCostQueue = {}
+        end
+        cdb.deSession.startedAt = cdb.deSession.startedAt or nowTs
+        cdb.deSession.lastActivityAt = cdb.deSession.lastActivityAt or cdb.deSession.startedAt or nowTs
+        cdb.deSession.dateKey = cdb.deSession.dateKey or self:GetDateKey(cdb.deSession.lastActivityAt)
     end
 
     if type(cdb.history) ~= "table" then
@@ -601,12 +622,64 @@ function Core:AdjustGlobalMargin(deltaSteps, stepSize)
     return self:SetGlobalMargin(current + step, false)
 end
 
-function Core:GetBracketMetrics(bracketId)
+function Core:GetSalvagerEVMode()
+    local mode = self.db and self.db.settings and self.db.settings.salvagerEvMode
+    if mode == "AUTO" or mode == "OFF" or mode == "ALWAYS" then
+        return mode
+    end
+    return "ALWAYS"
+end
+
+function Core:OnSalvagerEVStateChanged()
+    if NS.Scanner then
+        NS.Scanner:OnGlobalMarginChanged()
+    end
+    if NS.Disenchant and NS.UI and NS.UI.isInitialized then
+        NS.Disenchant:ScanBags(false)
+    end
+    if NS.UI then
+        NS.UI:UpdateControls()
+        NS.UI:RefreshConfigPanel()
+        NS.UI:RefreshFeed()
+    end
+end
+
+function Core:SetSalvagerEVMode(mode, silent)
+    self:EnsureDB()
+    local m = (type(mode) == "string") and mode:upper() or "ALWAYS"
+    if m ~= "ALWAYS" and m ~= "AUTO" and m ~= "OFF" then
+        return false
+    end
+    self.db.settings.salvagerEvMode = m
+    self.lastAutoSalvagerActive = self:IsSalvagerEVEnabled()
+
+    if not silent and PlaySound then
+        local clickSound = (SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) or 856
+        PlaySound(clickSound, "Master")
+    end
+
+    self:OnSalvagerEVStateChanged()
+    return true
+end
+
+function Core:CycleSalvagerEVMode()
+    local cur = self:GetSalvagerEVMode()
+    if cur == "ALWAYS" then
+        return self:SetSalvagerEVMode("AUTO", false)
+    elseif cur == "AUTO" then
+        return self:SetSalvagerEVMode("OFF", false)
+    else
+        return self:SetSalvagerEVMode("ALWAYS", false)
+    end
+end
+
+function Core:GetBracketMetrics(bracketId, isWeapon)
     if not self.db then
         return nil, nil, {}, false
     end
     local margin = self:GetGlobalMargin()
-    local ev, missing, isComplete = Data:CalculateBracketEV(bracketId, self.db.prices)
+    local useSalvager = self:IsSalvagerEVEnabled()
+    local ev, missing, isComplete = Data:CalculateBracketEV(bracketId, self.db.prices, isWeapon, useSalvager)
     local maxBuyout = Data:CalculateMaxBuyout(ev, margin)
     return ev, maxBuyout, missing, isComplete
 end
@@ -742,6 +815,10 @@ function Core:StartSalvagerTimer(durationSeconds, sourceLabel)
     if NS.UI then
         NS.UI:UpdateSalvagerTimer()
     end
+    if self:GetSalvagerEVMode() == "AUTO" then
+        self.lastAutoSalvagerActive = true
+        self:OnSalvagerEVStateChanged()
+    end
 end
 
 --- Clears/stops the Arcane Salvager timer.
@@ -752,6 +829,10 @@ function Core:ClearSalvagerTimer()
     self.salvagerExpiredNotified = false
     if NS.UI then
         NS.UI:UpdateSalvagerTimer()
+    end
+    if self:GetSalvagerEVMode() == "AUTO" then
+        self.lastAutoSalvagerActive = self:HasActiveSalvagerBuff()
+        self:OnSalvagerEVStateChanged()
     end
 end
 
@@ -767,33 +848,15 @@ function Core:GetSalvagerRemaining()
     return rem
 end
 
---- Checks player spells & buffs for Arcane Salvager deployment.
-function Core:CheckSalvagerSpellCast(unit, spellID)
-    if IsSecretValue(unit) or unit ~= "player" then
-        return
-    end
-    if IsSecretValue(spellID) or not spellID then
-        return
-    end
-    if self:IsSalvagerPlacementSpell(spellID) then
-        self:StartSalvagerTimer(self.SALVAGER_DURATION, Tr("posé", "placed"))
-    end
-end
-
---- Fallback check on player aura gain (in case placed by item/aura without matching cast ID).
-function Core:CheckSalvagerAura()
-    if self:GetSalvagerRemaining() > 0 then
-        return
-    end
-
-    -- Arcane Salvager is an out-of-combat enchanting station; never scan auras in combat
-    -- or when WoW 12.0+ secret aura restrictions are active.
+--- Safely scans player helpful auras for an active Arcane Salvager buff (WoW 12.0 secret-safe).
+--- @return boolean found, number|nil remainingSeconds
+function Core:ScanPlayerSalvagerAura()
     if (InCombatLockdown and InCombatLockdown())
         or (UnitAffectingCombat and UnitAffectingCombat("player")) then
-        return
+        return false, nil
     end
     if C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret() then
-        return
+        return false, nil
     end
 
     if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
@@ -823,8 +886,7 @@ function Core:CheckSalvagerAura()
                             dur = left
                         end
                     end
-                    self:StartSalvagerTimer(dur, Tr("buff détecté", "buff detected"))
-                    return
+                    return true, dur
                 end
             end
         end
@@ -851,9 +913,59 @@ function Core:CheckSalvagerAura()
                         dur = left
                     end
                 end
-                self:StartSalvagerTimer(dur, Tr("buff détecté", "buff detected"))
-                return
+                return true, dur
             end
+        end
+    end
+
+    return false, nil
+end
+
+--- Returns true if the player currently has an active Arcane Salvager buff or 15-min timer.
+function Core:HasActiveSalvagerBuff()
+    if self:GetSalvagerRemaining() > 0 then
+        return true
+    end
+    local found = self:ScanPlayerSalvagerAura()
+    return found and true or false
+end
+
+--- Returns whether Arcane Salvager (+1 max bound on green dust/essence) should be included in EV calculations.
+function Core:IsSalvagerEVEnabled()
+    local mode = self:GetSalvagerEVMode()
+    if mode == "ALWAYS" then
+        return true
+    elseif mode == "OFF" then
+        return false
+    end
+    return self:HasActiveSalvagerBuff()
+end
+
+--- Checks player spells & buffs for Arcane Salvager deployment.
+function Core:CheckSalvagerSpellCast(unit, spellID)
+    if IsSecretValue(unit) or unit ~= "player" then
+        return
+    end
+    if IsSecretValue(spellID) or not spellID then
+        return
+    end
+    if self:IsSalvagerPlacementSpell(spellID) then
+        self:StartSalvagerTimer(self.SALVAGER_DURATION, Tr("posé", "placed"))
+    end
+end
+
+--- Fallback check on player aura gain/loss (starts timer if gained, updates AUTO EV mode if changed).
+function Core:CheckSalvagerAura()
+    local found, dur = self:ScanPlayerSalvagerAura()
+    if found and self:GetSalvagerRemaining() <= 0 then
+        self:StartSalvagerTimer(dur or self.SALVAGER_DURATION, Tr("buff détecté", "buff detected"))
+        return
+    end
+    if self:GetSalvagerEVMode() == "AUTO" then
+        local active = (self:GetSalvagerRemaining() > 0) or found
+        if self.lastAutoSalvagerActive ~= active then
+            self.lastAutoSalvagerActive = active
+            self:OnSalvagerEVStateChanged()
         end
     end
 end
@@ -881,6 +993,10 @@ salvagerTicker:SetScript("OnUpdate", function(_, elapsed)
             Core:Print(Tr("|cffEF4444Votre Salvateur arcanique (15 min) vient d'expirer !|r", "|cffEF4444Your Arcane Salvager (15 min) has expired!|r"))
             if Core.db.settings and Core.db.settings.soundEnabled and PlaySound then
                 PlaySound((SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959, "Master")
+            end
+            if Core:GetSalvagerEVMode() == "AUTO" then
+                Core.lastAutoSalvagerActive = Core:HasActiveSalvagerBuff()
+                Core:OnSalvagerEVStateChanged()
             end
         end
     elseif rem <= 60 and not Core.salvagerWarnedOneMin then
@@ -946,10 +1062,28 @@ function Core:RecordPurchase(deal)
     total.evTotal = (total.evTotal or 0) + ev
     total.profit = (total.profit or 0) + profit
 
-    -- Track material spend in active Disenchant session (per-character, persists across /reload)
+    -- Track material spend in active Disenchant batch (FIFO per bracket, auto-reset after 2h idle / new day)
+    if NS.Disenchant and NS.Disenchant.CheckSessionAutoReset then
+        NS.Disenchant:CheckSessionAutoReset(true)
+    end
     if type(cdb.deSession) == "table" then
+        local nowTs = time()
         cdb.deSession.spent = (cdb.deSession.spent or 0) + buyout
         cdb.deSession.boughtCount = (cdb.deSession.boughtCount or 0) + 1
+        cdb.deSession.lastActivityAt = nowTs
+        cdb.deSession.dateKey = self:GetDateKey(nowTs)
+        if type(cdb.deSession.pendingCostQueue) ~= "table" then
+            cdb.deSession.pendingCostQueue = {}
+        end
+        local bKey = deal.bracketId or "other"
+        if type(cdb.deSession.pendingCostQueue[bKey]) ~= "table" then
+            cdb.deSession.pendingCostQueue[bKey] = {}
+        end
+        local q = cdb.deSession.pendingCostQueue[bKey]
+        q[#q + 1] = buyout
+        while #q > 500 do
+            table.remove(q, 1)
+        end
     end
 
     -- Record into persistent daily + session profit ledger
@@ -1844,6 +1978,32 @@ function Core:HandleSlashCommand(input)
         end
         local stateStr = self.db.settings.autoOpenOnAH and Tr("|cffA3E635ACTIVÉE|r", "|cffA3E635ENABLED|r") or Tr("|cffEF4444DÉSACTIVÉE|r", "|cffEF4444DISABLED|r")
         self:Print(Tr("Ouverture auto à l'HV : ", "Auto-open on AH open: ") .. stateStr)
+    elseif cmd == "weapons" or cmd == "armes" then
+        if arg == "on" then
+            self.db.settings.snipeWeapons = true
+        elseif arg == "off" then
+            self.db.settings.snipeWeapons = false
+        else
+            self.db.settings.snipeWeapons = not self.db.settings.snipeWeapons
+        end
+        local stateStr = self.db.settings.snipeWeapons and Tr("|cffA3E635ACTIVÉES|r", "|cffA3E635ENABLED|r") or Tr("|cffEF4444DÉSACTIVÉES|r", "|cffEF4444DISABLED|r")
+        self:Print(Tr("Recherche des armes & bijoux verts désenchantables : ", "Snipe disenchantable green weapons & jewelry: ") .. stateStr)
+        if NS.UI then
+            NS.UI:UpdateControls()
+            NS.UI:RefreshConfigPanel()
+        end
+    elseif cmd == "salvagermode" or cmd == "salvmode" then
+        if arg == "always" or arg == "toujours" or arg == "on" then
+            self:SetSalvagerEVMode("ALWAYS", false)
+        elseif arg == "auto" then
+            self:SetSalvagerEVMode("AUTO", false)
+        elseif arg == "off" or arg == "non" or arg == "base" then
+            self:SetSalvagerEVMode("OFF", false)
+        else
+            self:CycleSalvagerEVMode()
+        end
+        local m = self:GetSalvagerEVMode()
+        self:Print(TrF("Mode EV Arcane Salvager : |cffA3E635%s|r", "Arcane Salvager EV mode: |cffA3E635%s|r", m))
     elseif cmd == "scan" or cmd == "compos" or cmd == "mats" then
         if NS.Scanner then
             NS.Scanner:StartMaterialScan()
@@ -1938,6 +2098,8 @@ function Core:HandleSlashCommand(input)
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss margin <0-80>|r — Régler la marge globale manuellement (ex: /ss margin 7)", "  |cffA3E635/ss margin <0-80>|r — Set exact global margin manually (e.g. /ss margin 7)"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss autoscan [on|off]|r — MAJ auto des prix composants à l'ouverture de l'HV", "  |cffA3E635/ss autoscan [on|off]|r — Auto-scan material prices on AH open"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss autoopen [on|off]|r — Ouvrir automatiquement SalvageSniper à l'ouverture de l'HV", "  |cffA3E635/ss autoopen [on|off]|r — Auto-open SalvageSniper when opening the AH"))
+        DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss weapons [on|off]|r — Inclure armes & bijoux verts désenchantables dans le Sniper HV", "  |cffA3E635/ss weapons [on|off]|r — Include disenchantable green weapons & jewelry in AH Sniper"))
+        DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss salvagermode [always|auto|off]|r — Mode calcul EV Salvateur (Toujours/Auto/Non)", "  |cffA3E635/ss salvagermode [always|auto|off]|r — Arcane Salvager EV mode (Always/Auto/Off)"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss reset|r — Réinitialiser la position de la fenêtre", "  |cffA3E635/ss reset|r — Reset window position"))
     else
         self:Print(Tr("Commande inconnue. Tapez |cffA3E635/ss help|r pour la liste des commandes.", "Unknown command. Type |cffA3E635/ss help|r for available commands."))

@@ -367,14 +367,17 @@ function Disenchant:ScanBags(forceAutoSelection)
                     local isEquippable = (classID == Data.ARMOR_CLASS_ID or classID == WEAPON_CLASS_ID)
                         and itemEquipLoc and not EXCLUDED_EQUIP_LOCS[itemEquipLoc]
 
-                    if isEquippable then
+                    if isEquippable and not Data:IsNonDisenchantable(itemLink) then
                         local isStandardArmor = (classID == Data.ARMOR_CLASS_ID) and (Data.ALLOWED_EQUIP_LOCS[itemEquipLoc] == true)
+                        local isExtraArmor = (classID == Data.ARMOR_CLASS_ID) and (Data.ALLOWED_EXTRA_ARMOR_EQUIP_LOCS[itemEquipLoc] == true)
+                        local isDisenchantWeapon = (classID == WEAPON_CLASS_ID) and (Data.ALLOWED_WEAPON_EQUIP_LOCS[itemEquipLoc] == true)
+                        local snipeWeapons = Core.db and Core.db.settings and Core.db.settings.snipeWeapons and true or false
                         local isGreen = (itemRarity == Data.QUALITY_UNCOMMON)
                         local isRare = (itemRarity == QUALITY_RARE)
 
                         local passesFilter = false
                         if isGreen then
-                            if isStandardArmor or includeWeaponsJewelry then
+                            if isStandardArmor or includeWeaponsJewelry or (snipeWeapons and (isDisenchantWeapon or isExtraArmor)) then
                                 passesFilter = true
                             end
                         elseif isRare and includeRares then
@@ -386,8 +389,11 @@ function Disenchant:ScanBags(forceAutoSelection)
                         if passesFilter then
                             local bracket = Data:GetBracketForItemLevel(itemLevel)
                             local ev = nil
-                            if bracket then
-                                ev = Data:CalculateBracketEV(bracket.id, Core.db.prices)
+                            if isRare then
+                                -- Rare (Blue) items always yield 100% a Shard and NEVER get the Arcane Salvager bonus
+                                ev = Data:CalculateRareEV(itemLevel, Core.db.prices)
+                            elseif bracket then
+                                ev = Data:CalculateBracketEV(bracket.id, Core.db.prices, isDisenchantWeapon, Core:IsSalvagerEVEnabled())
                             end
 
                             local npcPrice = sellPrice or 0
@@ -647,21 +653,88 @@ if hooksecurefunc then
     end
 end
 
+local DE_SESSION_IDLE_RESET_SEC = 2 * 60 * 60 -- 2 hours inactivity auto-reset
+
+local function CreateFreshDESession(nowTs)
+    local ts = nowTs or time()
+    return {
+        disenchanted = 0,
+        loot = {},
+        expectedEV = 0,
+        npcValue = 0,
+        spent = 0,
+        boughtCount = 0,
+        matchedSpent = 0,
+        matchedCount = 0,
+        pendingCostQueue = {},
+        startedAt = ts,
+        lastActivityAt = ts,
+        dateKey = Core:GetDateKey(ts),
+    }
+end
+
+--- Automatically starts a clean DE batch if the previous one is from an earlier day
+--- or has been idle for >= 2 hours (Dashboard history in cdb.history.days is never erased).
+function Disenchant:CheckSessionAutoReset(silent)
+    local cdb = Core:EnsureCharDB()
+    local nowTs = time()
+    local todayKey = Core:GetDateKey(nowTs)
+
+    if type(cdb.deSession) ~= "table" then
+        cdb.deSession = CreateFreshDESession(nowTs)
+        self.sessionDisenchanted = 0
+        return false
+    end
+
+    local s = cdb.deSession
+    local hasData = ((s.disenchanted or 0) > 0)
+        or ((s.boughtCount or 0) > 0)
+        or ((s.spent or 0) > 0)
+        or ((s.matchedCount or 0) > 0)
+
+    if not hasData then
+        s.dateKey = todayKey
+        s.lastActivityAt = s.lastActivityAt or nowTs
+        return false
+    end
+
+    local lastAct = s.lastActivityAt or s.startedAt or nowTs
+    local isNewDay = (s.dateKey ~= nil and s.dateKey ~= todayKey)
+    local isIdleExpired = ((nowTs - lastAct) >= DE_SESSION_IDLE_RESET_SEC)
+
+    if isNewDay or isIdleExpired then
+        cdb.deSession = CreateFreshDESession(nowTs)
+        self.sessionDisenchanted = 0
+        self.activeDEItem = nil
+        self.deLootWindowUntil = 0
+        self.pendingMailMats = {}
+        self.lastBagMatCounts = CountBagMaterials()
+        if not silent then
+            Core:Print(Tr(
+                "Nouveau lot DE démarré automatiquement (lot précédent > 2h / jour précédent — historique conservé dans Bilan).",
+                "Started a fresh DE batch automatically (previous batch > 2h idle / prior day — full history kept in Dashboard)."
+            ))
+        end
+        return true
+    end
+
+    return false
+end
+
 function Disenchant:EnsureSessionDB()
     local cdb = Core:EnsureCharDB()
-    if type(cdb.deSession) ~= "table" then
-        cdb.deSession = {
-            disenchanted = 0,
-            loot = {},
-            expectedEV = 0,
-            npcValue = 0,
-            spent = 0,
-            boughtCount = 0,
-            startedAt = time(),
-        }
+    self:CheckSessionAutoReset(false)
+    local s = cdb.deSession
+    if type(s.loot) ~= "table" then
+        s.loot = {}
     end
-    self.sessionDisenchanted = cdb.deSession.disenchanted or 0
-    return cdb.deSession
+    if type(s.pendingCostQueue) ~= "table" then
+        s.pendingCostQueue = {}
+    end
+    s.matchedSpent = s.matchedSpent or 0
+    s.matchedCount = s.matchedCount or 0
+    self.sessionDisenchanted = s.disenchanted or 0
+    return s
 end
 
 --- Detects enchanting materials gained in bags right after a Disenchant cast (catches
@@ -728,6 +801,7 @@ function Disenchant:CollectDELootDelta()
     end
 
     if gainedAny then
+        s.lastActivityAt = time()
         if Core.RecordHistoryDELoot then
             Core:RecordHistoryDELoot(gainedDeltas, gainedNet)
         end
@@ -777,16 +851,49 @@ function Disenchant:GetSessionSummary()
     end)
 
     local spent = s.spent or 0
+    local boughtCount = s.boughtCount or 0
+    local disenchanted = s.disenchanted or 0
     local expectedEV = s.expectedEV or 0
     local npcValue = s.npcValue or 0
-    local profitVsSpent = totalNet - spent
-    local roiPct = (spent > 0) and ((profitVsSpent / spent) * 100) or nil
+
+    -- Count remaining Sniper purchases not yet disenchanted (FIFO queue)
+    local pendingBuysCount = 0
+    local pendingBuysCost = 0
+    if type(s.pendingCostQueue) == "table" then
+        for _, q in pairs(s.pendingCostQueue) do
+            if type(q) == "table" then
+                for _, price in ipairs(q) do
+                    if type(price) == "number" and price > 0 then
+                        pendingBuysCount = pendingBuysCount + 1
+                        pendingBuysCost = pendingBuysCost + price
+                    end
+                end
+            end
+        end
+    end
+
+    -- Cost strictly matched to ACTUALLY disenchanted items (never penalizes un-disenchanted stock!)
+    local matchedCount = s.matchedCount or 0
+    local matchedSpent = s.matchedSpent or 0
+    if matchedCount == 0 and pendingBuysCount == 0 and spent > 0 and boughtCount > 0 and disenchanted > 0 then
+        -- Smooth legacy fallback for a mid-batch session created before FIFO cost tracking
+        matchedCount = math.min(disenchanted, boughtCount)
+        matchedSpent = math.floor(((spent / boughtCount) * matchedCount) + 0.5)
+    end
+
+    local profitVsSpent = (matchedSpent > 0) and (totalNet - matchedSpent) or 0
+    local roiPct = (matchedSpent > 0) and ((profitVsSpent / matchedSpent) * 100) or nil
     local luckDelta = (expectedEV > 0 and totalUnits > 0) and (totalNet - expectedEV) or nil
+    local luckPct = (luckDelta ~= nil and expectedEV > 0) and ((luckDelta / expectedEV) * 100) or nil
 
     return {
-        disenchanted = s.disenchanted or 0,
-        boughtCount = s.boughtCount or 0,
+        disenchanted = disenchanted,
+        boughtCount = boughtCount,
         spent = spent,
+        matchedCount = matchedCount,
+        matchedSpent = matchedSpent,
+        pendingBuysCount = pendingBuysCount,
+        pendingBuysCost = pendingBuysCost,
         expectedEV = expectedEV,
         npcValue = npcValue,
         totalLootUnits = totalUnits,
@@ -796,27 +903,20 @@ function Disenchant:GetSessionSummary()
         roiPct = roiPct,
         profitVsNpc = totalNet - npcValue,
         luckDelta = luckDelta,
+        luckPct = luckPct,
         breakdown = breakdown,
     }
 end
 
 function Disenchant:ResetSession()
     local cdb = Core:EnsureCharDB()
-    cdb.deSession = {
-        disenchanted = 0,
-        loot = {},
-        expectedEV = 0,
-        npcValue = 0,
-        spent = 0,
-        boughtCount = 0,
-        startedAt = time(),
-    }
+    cdb.deSession = CreateFreshDESession(time())
     self.sessionDisenchanted = 0
     self.activeDEItem = nil
     self.deLootWindowUntil = 0
     self.pendingMailMats = {}
     self.lastBagMatCounts = CountBagMaterials()
-    Core:Print(Tr("Session de désenchantement réinitialisée.", "Disenchant session reset."))
+    Core:Print(Tr("Nouveau lot DE démarré (l'historique Bilan reste conservé).", "New DE batch started (Dashboard history is preserved)."))
     if NS.UI then
         NS.UI:UpdateDEStatus()
         NS.UI:UpdateDESessionCard()
@@ -852,14 +952,14 @@ function Disenchant:OnSpellcastStart(unit, _, spellID)
         self.activeDEItem = nil
         for _, item in ipairs(self.items) do
             if IsContainerItemLockedCompat(item.bag, item.slot) then
-                self.activeDEItem = { ev = item.ev or 0, sellPrice = item.sellPrice or 0 }
+                self.activeDEItem = { ev = item.ev or 0, sellPrice = item.sellPrice or 0, bracketId = item.bracketId }
                 break
             end
         end
         if not self.activeDEItem then
             local fallback = self:GetFirstCheckedItem()
             if fallback then
-                self.activeDEItem = { ev = fallback.ev or 0, sellPrice = fallback.sellPrice or 0 }
+                self.activeDEItem = { ev = fallback.ev or 0, sellPrice = fallback.sellPrice or 0, bracketId = fallback.bracketId }
             end
         end
         if NS.UI then
@@ -899,7 +999,10 @@ function Disenchant:OnSpellcastSucceeded(unit, _, spellID)
         self.isCasting = false
         self.deLootWindowUntil = GetTime() + 4.5
         local s = self:EnsureSessionDB()
+        local nowTs = time()
         s.disenchanted = (s.disenchanted or 0) + 1
+        s.lastActivityAt = nowTs
+        s.dateKey = Core:GetDateKey(nowTs)
         self.sessionDisenchanted = s.disenchanted
         local castEV = 0
         local castNPC = 0
@@ -908,6 +1011,17 @@ function Disenchant:OnSpellcastSucceeded(unit, _, spellID)
             castNPC = self.activeDEItem.sellPrice or 0
             s.expectedEV = (s.expectedEV or 0) + castEV
             s.npcValue = (s.npcValue or 0) + castNPC
+
+            -- Pop exact FIFO purchase cost for this bracket so DE profit is accurate from item #1
+            local bKey = self.activeDEItem.bracketId
+            if bKey and type(s.pendingCostQueue) == "table" and type(s.pendingCostQueue[bKey]) == "table" and #s.pendingCostQueue[bKey] > 0 then
+                local cost = table.remove(s.pendingCostQueue[bKey], 1)
+                if type(cost) == "number" and cost > 0 then
+                    s.matchedSpent = (s.matchedSpent or 0) + cost
+                    s.matchedCount = (s.matchedCount or 0) + 1
+                end
+            end
+
             self.activeDEItem = nil
         end
         if Core.RecordHistoryDECast then

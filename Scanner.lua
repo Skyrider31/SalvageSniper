@@ -456,7 +456,7 @@ function Scanner:OnGlobalMarginChanged()
     end
     local filtered = {}
     for _, deal in ipairs(self.deals) do
-        local ev, maxBuyout = Core:GetBracketMetrics(deal.bracketId)
+        local ev, maxBuyout = Core:GetBracketMetrics(deal.bracketId, deal.isWeapon)
         if ev and maxBuyout and deal.buyoutPrice <= maxBuyout then
             local profitCopper, discountPct, roiPct = Data:CalculateProfit(ev, deal.buyoutPrice)
             deal.ev = ev
@@ -471,14 +471,20 @@ function Scanner:OnGlobalMarginChanged()
     self:SortDeals()
 end
 
-local function GetHighestEnabledMaxBuyout()
+local function GetHighestEnabledMaxBuyout(includeWeapons)
     local highest = 0
     for _, bracket in ipairs(Data.BRACKETS) do
         local cfg = Core:GetBracketConfig(bracket.id)
         if cfg and cfg.enabled then
-            local _, maxB = Core:GetBracketMetrics(bracket.id)
+            local _, maxB = Core:GetBracketMetrics(bracket.id, false)
             if maxB and maxB > highest then
                 highest = maxB
+            end
+            if includeWeapons then
+                local _, maxW = Core:GetBracketMetrics(bracket.id, true)
+                if maxW and maxW > highest then
+                    highest = maxW
+                end
             end
         end
     end
@@ -669,20 +675,36 @@ function Scanner:DispatchModernQuery(query)
         local leatherSub = (Enum and Enum.ItemArmorSubclass and Enum.ItemArmorSubclass.Leather) or 2
         local mailSub    = (Enum and Enum.ItemArmorSubclass and Enum.ItemArmorSubclass.Mail)    or 3
         local plateSub   = (Enum and Enum.ItemArmorSubclass and Enum.ItemArmorSubclass.Plate)   or 4
+        local includeWeapons = Core.db and Core.db.settings and Core.db.settings.snipeWeapons and true or false
+        local classFilters
+        if includeWeapons then
+            -- Include ALL armor subclasses (Cloth/Leather/Mail/Plate + Rings/Necks/Trinkets/Off-hands/Shields) + Weapons
+            classFilters = {
+                { classID = armorClass },
+                { classID = Data.WEAPON_CLASS_ID },
+            }
+        else
+            classFilters = {
+                { classID = armorClass, subClassID = clothSub },
+                { classID = armorClass, subClassID = leatherSub },
+                { classID = armorClass, subClassID = mailSub },
+                { classID = armorClass, subClassID = plateSub },
+            }
+        end
         local browseQuery = {
             searchString = "",
             minLevel = query.minLevel,
             maxLevel = query.maxLevel,
             filters = filters,
-            itemClassFilters = {
-                { classID = armorClass, subClassID = clothSub },
-                { classID = armorClass, subClassID = leatherSub },
-                { classID = armorClass, subClassID = mailSub },
-                { classID = armorClass, subClassID = plateSub },
-            },
+            itemClassFilters = classFilters,
             sorts = MakePriceSort(false),
         }
-        Core:Debug(string.format("C_AuctionHouse.SendBrowseQuery Armures (Tissu/Cuir/Mailles/Plaques) niv.%d-%d...", query.minLevel or 0, query.maxLevel or 0))
+        Core:Debug(string.format(
+            "C_AuctionHouse.SendBrowseQuery Armures%s niv.%d-%d...",
+            includeWeapons and " + Armes & Bijoux" or "",
+            query.minLevel or 0,
+            query.maxLevel or 0
+        ))
         C_AuctionHouse.SendBrowseQuery(browseQuery)
     elseif query.kind == "SNIPER_DETAIL" then
         Core:Debug(string.format("C_AuctionHouse.SendSearchQuery detail itemID=%d...", query.itemKey.itemID or 0))
@@ -970,8 +992,11 @@ function Scanner:AdvanceModernSniperBracket()
     end
 end
 
-local function EvaluateModernCandidateFromCache(ik, minPrice)
+local function EvaluateModernCandidateFromCache(ik, minPrice, isWeapon)
     if not ik or not ik.itemID then
+        return false, nil
+    end
+    if Data:IsNonDisenchantable(ik.itemID) then
         return false, nil
     end
     local _, _, itemRarity, itemLevel = Data.GetItemInfo(ik.itemID)
@@ -996,7 +1021,7 @@ local function EvaluateModernCandidateFromCache(ik, minPrice)
         if not (cfg and cfg.enabled) then
             return false, nil
         end
-        local ev, maxBuyout = Core:GetBracketMetrics(itemBracket.id)
+        local ev, maxBuyout = Core:GetBracketMetrics(itemBracket.id, isWeapon)
         if ev and maxBuyout and minPrice <= maxBuyout then
             return true, (ev - minPrice)
         end
@@ -1030,7 +1055,7 @@ function Scanner:QueueNextModernCandidateDetail()
         end
         local nextCand = self.modernCandidateQueue[self.modernCandidateIdx]
         if nextCand and not nextCand.isKnownBracket then
-            local keep, estProfit = EvaluateModernCandidateFromCache(nextCand.itemKey, nextCand.minPrice or 0)
+            local keep, estProfit = EvaluateModernCandidateFromCache(nextCand.itemKey, nextCand.minPrice or 0, nextCand.isWeapon)
             if not keep then
                 nextCand = nil
             elseif estProfit ~= nil then
@@ -1188,7 +1213,8 @@ function Scanner:OnModernBrowseResultsUpdated(isAdded, addedResults)
         local allResults = C_AuctionHouse.GetBrowseResults() or {}
         local startIdx = self.modernBrowseCursor + 1
         local totalLoaded = #allResults
-        local highestMaxBuyout = GetHighestEnabledMaxBuyout()
+        local includeWeapons = Core.db and Core.db.settings and Core.db.settings.snipeWeapons and true or false
+        local highestMaxBuyout = GetHighestEnabledMaxBuyout(includeWeapons)
         local validArmorCount = 0
         local seenKeys = {}
         for _, c in ipairs(self.modernCandidateQueue) do
@@ -1205,11 +1231,11 @@ function Scanner:OnModernBrowseResultsUpdated(isAdded, addedResults)
             local qty = res and res.totalQuantity or 0
 
             if ik and ik.itemID and minPrice and minPrice > 0 and qty > 0 then
-                local _, _, _, equipLoc, _, classID = Data.GetItemInfoInstant(ik.itemID)
-                if classID == Data.ARMOR_CLASS_ID and equipLoc and Data.ALLOWED_EQUIP_LOCS[equipLoc] then
+                local isEligible, isWeapon = Data:IsEligibleSnipeClass(ik.itemID, includeWeapons)
+                if isEligible and not Data:IsNonDisenchantable(ik.itemID) then
                     validArmorCount = validArmorCount + 1
                     if highestMaxBuyout <= 0 or minPrice <= highestMaxBuyout then
-                        local shouldInspect, estProfit = EvaluateModernCandidateFromCache(ik, minPrice)
+                        local shouldInspect, estProfit = EvaluateModernCandidateFromCache(ik, minPrice, isWeapon)
                         if shouldInspect then
                             local sig = string.format("%d:%d:%d", ik.itemID, ik.itemLevel or 0, ik.itemSuffix or 0)
                             if not seenKeys[sig] then
@@ -1219,6 +1245,7 @@ function Scanner:OnModernBrowseResultsUpdated(isAdded, addedResults)
                                     itemKey = ik,
                                     minPrice = minPrice,
                                     estProfit = estProfit,
+                                    isWeapon = isWeapon,
                                     isKnownBracket = (estProfit ~= nil),
                                 }
                             end
@@ -1276,7 +1303,7 @@ function Scanner:OnModernBrowseResultsUpdated(isAdded, addedResults)
                 if c.isKnownBracket then
                     filtered[#filtered + 1] = c
                 else
-                    local keep, estProfit = EvaluateModernCandidateFromCache(c.itemKey, c.minPrice or 0)
+                    local keep, estProfit = EvaluateModernCandidateFromCache(c.itemKey, c.minPrice or 0, c.isWeapon)
                     if keep then
                         c.estProfit = estProfit
                         c.isKnownBracket = (estProfit ~= nil)
@@ -1335,6 +1362,8 @@ function Scanner:OnModernItemSearchUpdated(eventItemKey)
     local num = C_AuctionHouse.GetNumItemSearchResults(itemKey) or 0
     local streamedAny = false
 
+    local includeWeapons = Core.db and Core.db.settings and Core.db.settings.snipeWeapons and true or false
+
     for i = 1, num do
         local info = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
         if info and info.auctionID and not self.pendingAuctionIDs[info.auctionID]
@@ -1342,22 +1371,23 @@ function Scanner:OnModernItemSearchUpdated(eventItemKey)
             and info.buyoutAmount and info.buyoutAmount > 0 then
 
             local lookupTarget = info.itemLink or itemKey.itemID
-            local isValidArmor, itemLevel, itemBracket = Data:ValidateArmorItem(lookupTarget, Data.QUALITY_UNCOMMON)
+            local isValidItem, itemLevel, itemBracket, isWeapon = Data:ValidateSnipeItem(lookupTarget, Data.QUALITY_UNCOMMON, includeWeapons)
 
-            -- Fallback if ValidateArmorItem couldn't resolve uncached itemLevel yet
-            if isValidArmor == nil and itemKey.itemLevel and itemKey.itemLevel > 0 then
-                local _, _, _, equipLoc, _, classID = Data.GetItemInfoInstant(itemKey.itemID)
-                if classID == Data.ARMOR_CLASS_ID and equipLoc and Data.ALLOWED_EQUIP_LOCS[equipLoc] then
+            -- Fallback if ValidateSnipeItem couldn't resolve uncached itemLevel yet
+            if isValidItem == nil and itemKey.itemLevel and itemKey.itemLevel > 0 then
+                local isEligible, fallbackWeapon = Data:IsEligibleSnipeClass(itemKey.itemID, includeWeapons)
+                if isEligible and not Data:IsNonDisenchantable(lookupTarget) then
                     itemLevel = itemKey.itemLevel
                     itemBracket = Data:GetBracketForItemLevel(itemLevel)
-                    isValidArmor = (itemBracket ~= nil)
+                    isValidItem = (itemBracket ~= nil)
+                    isWeapon = fallbackWeapon
                 end
             end
 
-            if isValidArmor and itemBracket then
+            if isValidItem and itemBracket then
                 local cfg = Core:GetBracketConfig(itemBracket.id)
                 if cfg and cfg.enabled then
-                    local ev, maxBuyout = Core:GetBracketMetrics(itemBracket.id)
+                    local ev, maxBuyout = Core:GetBracketMetrics(itemBracket.id, isWeapon)
                     if ev and maxBuyout and info.buyoutAmount <= maxBuyout then
                         local profitCopper, discountPct, roiPct = Data:CalculateProfit(ev, info.buyoutAmount)
                         local dealKey = "ah:" .. tostring(info.auctionID)
@@ -1370,6 +1400,7 @@ function Scanner:OnModernItemSearchUpdated(eventItemKey)
                         local deal = {
                             key = dealKey,
                             isModernAH = true,
+                            isWeapon = isWeapon and true or false,
                             auctionID = info.auctionID,
                             itemID = itemKey.itemID,
                             itemName = itemName or ("Item #" .. tostring(itemKey.itemID)),
@@ -1770,6 +1801,7 @@ function Scanner:QueueLegacySniperPage(delay)
     self.pageReparseCount = 0
     self.pendingReparse = false
     self.pageHasNewDeal = false
+    local includeWeapons = Core.db and Core.db.settings and Core.db.settings.snipeWeapons and true or false
     self.pendingQuery = {
         name = "",
         minLevel = bracket.minReqLevel,
@@ -1777,7 +1809,7 @@ function Scanner:QueueLegacySniperPage(delay)
         page = self.sniperPage,
         quality = Data.QUALITY_UNCOMMON,
         exactMatch = false,
-        armorOnly = true,
+        armorOnly = not includeWeapons,
     }
     self.nextQueryTime = GetTime() + (delay or PAGE_STEP_DELAY)
 end
@@ -1825,6 +1857,8 @@ function Scanner:HandleLegacySniperListUpdate()
     local sigOccurrence = {}
     local hasBrandNewDeal = false
 
+    local includeWeapons = Core.db and Core.db.settings and Core.db.settings.snipeWeapons and true or false
+
     for i = 1, numBatch do
         local name, texture, count, quality, _, reqLevel, _, minBid, _, buyoutPrice, _, _, _, owner, _, _, itemId = GetAuctionItemInfo("list", i)
         local itemLink = GetAuctionItemLink("list", i)
@@ -1832,15 +1866,15 @@ function Scanner:HandleLegacySniperListUpdate()
 
         if quality == Data.QUALITY_UNCOMMON and buyoutPrice and buyoutPrice > 0 and resolvedID then
             local lookupTarget = itemLink or resolvedID
-            local isValidArmor, itemLevel, itemBracket = Data:ValidateArmorItem(lookupTarget, quality)
+            local isValidItem, itemLevel, itemBracket, isWeapon = Data:ValidateSnipeItem(lookupTarget, quality, includeWeapons)
 
-            if isValidArmor == nil then
+            if isValidItem == nil then
                 uncachedCount = uncachedCount + 1
                 Data.RequestLoadItemDataByID(resolvedID)
-            elseif isValidArmor and itemBracket then
+            elseif isValidItem and itemBracket then
                 local bracketCfg = Core:GetBracketConfig(itemBracket.id)
                 if bracketCfg and bracketCfg.enabled then
-                    local ev, maxBuyout = Core:GetBracketMetrics(itemBracket.id)
+                    local ev, maxBuyout = Core:GetBracketMetrics(itemBracket.id, isWeapon)
                     if ev and maxBuyout and buyoutPrice <= maxBuyout then
                         local profitCopper, discountPct, roiPct = Data:CalculateProfit(ev, buyoutPrice)
                         local baseSig = string.format("%d:%d:%s:%d", resolvedID, buyoutPrice, owner or "", count or 1)
@@ -1851,6 +1885,7 @@ function Scanner:HandleLegacySniperListUpdate()
                         local deal = {
                             key = dealKey,
                             isModernAH = false,
+                            isWeapon = isWeapon and true or false,
                             itemID = resolvedID,
                             itemName = name or (Data.GetItemInfo(lookupTarget)) or ("Item #" .. resolvedID),
                             itemLink = itemLink,

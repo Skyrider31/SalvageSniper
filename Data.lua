@@ -53,10 +53,10 @@ Data.GLOBAL_MARGIN_MAX = 80
 Data.GLOBAL_MARGIN_STEP = 5
 Data.GLOBAL_MARGIN_DEFAULT = 20
 Data.ARMOR_CLASS_ID = (Enum and Enum.ItemClass and Enum.ItemClass.Armor) or 4
+Data.WEAPON_CLASS_ID = (Enum and Enum.ItemClass and Enum.ItemClass.Weapon) or 2
 Data.QUALITY_UNCOMMON = (Enum and Enum.ItemQuality and Enum.ItemQuality.Uncommon) or 2
 
--- Standard disenchantable armor slots ONLY (excludes rings, necks, trinkets,
--- shields, off-hands, shirts, tabards, relics, and all weapons).
+-- Standard disenchantable armor slots (75% Dust / 20% Essence / 5% Shard).
 -- Note: INVTYPE_ROBE is included because cloth/leather chest robes use it.
 Data.ALLOWED_EQUIP_LOCS = {
     INVTYPE_HEAD     = true, -- Tête
@@ -69,6 +69,53 @@ Data.ALLOWED_EQUIP_LOCS = {
     INVTYPE_WRIST    = true, -- Poignets
     INVTYPE_HAND     = true, -- Mains
     INVTYPE_CLOAK    = true, -- Dos
+}
+
+-- Extra disenchantable jewelry, shields & off-hands (Armor classID=4 -> 75% Dust / 20% Essence / 5% Shard).
+-- Strictly excludes shirts (INVTYPE_BODY), tabards (INVTYPE_TABARD), relics (INVTYPE_RELIC).
+Data.ALLOWED_EXTRA_ARMOR_EQUIP_LOCS = {
+    INVTYPE_NECK     = true, -- Cou
+    INVTYPE_FINGER   = true, -- Doigt (Anneaux)
+    INVTYPE_TRINKET  = true, -- Bijou
+    INVTYPE_SHIELD   = true, -- Bouclier
+    INVTYPE_HOLDABLE = true, -- Tenu en main gauche
+}
+
+-- Standard disenchantable weapon slots (excludes thrown, relics, ammo, non-equip, off-hand frills).
+Data.ALLOWED_WEAPON_EQUIP_LOCS = {
+    INVTYPE_WEAPON         = true, -- One-Hand
+    INVTYPE_2HWEAPON       = true, -- Two-Hand
+    INVTYPE_WEAPONMAINHAND = true, -- Main Hand
+    INVTYPE_WEAPONOFFHAND  = true, -- Off Hand weapon
+    INVTYPE_RANGED         = true, -- Bows
+    INVTYPE_RANGEDRIGHT    = true, -- Guns, Crossbows, Wands
+}
+
+-- Disenchantable weapon subClassIDs ONLY (explicitly excludes 14=Misc/Tools, 16=Thrown, 20=Fishing Poles).
+Data.ALLOWED_WEAPON_SUBCLASSES = {
+    [0]  = true, -- Axe 1H
+    [1]  = true, -- Axe 2H
+    [2]  = true, -- Bow
+    [3]  = true, -- Gun
+    [4]  = true, -- Mace 1H
+    [5]  = true, -- Mace 2H
+    [6]  = true, -- Polearm
+    [7]  = true, -- Sword 1H
+    [8]  = true, -- Sword 2H
+    [10] = true, -- Staff
+    [13] = true, -- Fist Weapon
+    [15] = true, -- Dagger
+    [18] = true, -- Crossbow
+    [19] = true, -- Wand
+}
+
+-- Known crafted / special items that can NEVER be disenchanted (fast pre-cache exclusion;
+-- dynamic tooltip scanning in Data:IsNonDisenchantable catches all others including custom server items).
+Data.NON_DISENCHANTABLE_ITEM_IDS = {
+    [11287] = true, -- Lesser Magic Wand (Enchanting craft)
+    [11288] = true, -- Greater Magic Wand (Enchanting craft)
+    [11289] = true, -- Lesser Mystic Wand (Enchanting craft)
+    [11290] = true, -- Greater Mystic Wand (Enchanting craft)
 }
 
 -- ============================================================================
@@ -133,9 +180,14 @@ for _, pair in ipairs(Data.ESSENCE_PAIRS) do
 end
 
 -- ============================================================================
--- 8 Item-Level Brackets & Arcane Salvager EV Coefficients (Uncommon Armor)
+-- 8 Item-Level Brackets & EV Coefficients (Uncommon Armor 75/20/5, Weapon 20/75/5, Rare 100% Shard)
+-- Arcane Salvager rule (WoW Forever): +1 on max bound for Uncommon Dust & Essence ONLY
+--   (1-2 -> 1-3 avg 2.0 vs base 1.5; 2-5 -> 2-6 avg 4.0 vs base 3.5; 2-3 -> 2-4 avg 3.0 vs base 2.5).
+--   Never applies to Shards or Rare (Blue) items.
 -- Each EV formula is: sum(materialPrice * coeff) * 0.95
 -- ============================================================================
+local THIRD = 1 / 3
+
 Data.BRACKETS = {
     {
         id = "26_30",
@@ -146,10 +198,16 @@ Data.BRACKETS = {
         maxReqLevel = 25,
         defaultMargin = 20,
         defaultEnabled = false,
+        rareShardKey = "large_glimmering",
         components = {
-            { key = "soul_dust",        coeff = 1.5,        prob = 75, displayKey = "soul_dust",        displayAvg = 1.5  },
-            { key = "greater_astral",   coeff = 0.4,        prob = 20, displayKey = "greater_astral",   displayAvg = 0.4  },
-            { key = "large_glimmering", coeff = 0.05,       prob = 5,  displayKey = "large_glimmering", displayAvg = 0.05 },
+            { key = "soul_dust",        coeff = 1.5,          baseCoeff = 1.125,          prob = 75, displayKey = "soul_dust",        displayAvg = 1.5,  baseDisplayAvg = 1.125 },
+            { key = "greater_astral",   coeff = 0.4,          baseCoeff = 0.3,            prob = 20, displayKey = "greater_astral",   displayAvg = 0.4,  baseDisplayAvg = 0.3   },
+            { key = "large_glimmering", coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_glimmering", displayAvg = 0.05, baseDisplayAvg = 0.05  },
+        },
+        weaponComponents = {
+            { key = "soul_dust",        coeff = 0.4,          baseCoeff = 0.3,            prob = 20, displayKey = "soul_dust",        displayAvg = 0.4,  baseDisplayAvg = 0.3   },
+            { key = "greater_astral",   coeff = 1.5,          baseCoeff = 1.125,          prob = 75, displayKey = "greater_astral",   displayAvg = 1.5,  baseDisplayAvg = 1.125 },
+            { key = "large_glimmering", coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_glimmering", displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
     },
     {
@@ -161,10 +219,16 @@ Data.BRACKETS = {
         maxReqLevel = 30,
         defaultMargin = 20,
         defaultEnabled = false,
+        rareShardKey = "small_glowing",
         components = {
-            { key = "soul_dust",        coeff = 3.0,        prob = 75, displayKey = "soul_dust",        displayAvg = 3.0  },
-            { key = "greater_mystic",   coeff = 0.33 * 0.4, prob = 20, displayKey = "lesser_mystic",    displayAvg = 0.4  },
-            { key = "small_glimmering", coeff = 0.05,       prob = 5,  displayKey = "small_glimmering", displayAvg = 0.05 },
+            { key = "soul_dust",        coeff = 3.0,          baseCoeff = 2.625,          prob = 75, displayKey = "soul_dust",        displayAvg = 3.0,  baseDisplayAvg = 2.625 },
+            { key = "greater_mystic",   coeff = THIRD * 0.4,  baseCoeff = THIRD * 0.3,    prob = 20, displayKey = "lesser_mystic",    displayAvg = 0.4,  baseDisplayAvg = 0.3   },
+            { key = "small_glimmering", coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_glimmering", displayAvg = 0.05, baseDisplayAvg = 0.05  },
+        },
+        weaponComponents = {
+            { key = "soul_dust",        coeff = 0.8,          baseCoeff = 0.7,            prob = 20, displayKey = "soul_dust",        displayAvg = 0.8,  baseDisplayAvg = 0.7   },
+            { key = "greater_mystic",   coeff = THIRD * 1.5,  baseCoeff = THIRD * 1.125,  prob = 75, displayKey = "lesser_mystic",    displayAvg = 1.5,  baseDisplayAvg = 1.125 },
+            { key = "small_glimmering", coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_glimmering", displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
     },
     {
@@ -176,10 +240,16 @@ Data.BRACKETS = {
         maxReqLevel = 35,
         defaultMargin = 20,
         defaultEnabled = false,
+        rareShardKey = "large_glowing",
         components = {
-            { key = "vision_dust",      coeff = 1.5,        prob = 75, displayKey = "vision_dust",      displayAvg = 1.5  },
-            { key = "greater_mystic",   coeff = 0.4,        prob = 20, displayKey = "greater_mystic",   displayAvg = 0.4  },
-            { key = "large_glowing",    coeff = 0.05,       prob = 5,  displayKey = "large_glowing",    displayAvg = 0.05 },
+            { key = "vision_dust",      coeff = 1.5,          baseCoeff = 1.125,          prob = 75, displayKey = "vision_dust",      displayAvg = 1.5,  baseDisplayAvg = 1.125 },
+            { key = "greater_mystic",   coeff = 0.4,          baseCoeff = 0.3,            prob = 20, displayKey = "greater_mystic",   displayAvg = 0.4,  baseDisplayAvg = 0.3   },
+            { key = "large_glowing",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_glowing",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
+        },
+        weaponComponents = {
+            { key = "vision_dust",      coeff = 0.4,          baseCoeff = 0.3,            prob = 20, displayKey = "vision_dust",      displayAvg = 0.4,  baseDisplayAvg = 0.3   },
+            { key = "greater_mystic",   coeff = 1.5,          baseCoeff = 1.125,          prob = 75, displayKey = "greater_mystic",   displayAvg = 1.5,  baseDisplayAvg = 1.125 },
+            { key = "large_glowing",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_glowing",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
     },
     {
@@ -191,10 +261,16 @@ Data.BRACKETS = {
         maxReqLevel = 40,
         defaultMargin = 20,
         defaultEnabled = false,
+        rareShardKey = "small_radiant",
         components = {
-            { key = "vision_dust",      coeff = 3.0,        prob = 75, displayKey = "vision_dust",      displayAvg = 3.0  },
-            { key = "greater_nether",   coeff = 0.33 * 0.4, prob = 20, displayKey = "lesser_nether",    displayAvg = 0.4  },
-            { key = "small_glowing",    coeff = 0.05,       prob = 5,  displayKey = "small_glowing",    displayAvg = 0.05 },
+            { key = "vision_dust",      coeff = 3.0,          baseCoeff = 2.625,          prob = 75, displayKey = "vision_dust",      displayAvg = 3.0,  baseDisplayAvg = 2.625 },
+            { key = "greater_nether",   coeff = THIRD * 0.4,  baseCoeff = THIRD * 0.3,    prob = 20, displayKey = "lesser_nether",    displayAvg = 0.4,  baseDisplayAvg = 0.3   },
+            { key = "small_glowing",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_glowing",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
+        },
+        weaponComponents = {
+            { key = "vision_dust",      coeff = 0.8,          baseCoeff = 0.7,            prob = 20, displayKey = "vision_dust",      displayAvg = 0.8,  baseDisplayAvg = 0.7   },
+            { key = "greater_nether",   coeff = THIRD * 1.5,  baseCoeff = THIRD * 1.125,  prob = 75, displayKey = "lesser_nether",    displayAvg = 1.5,  baseDisplayAvg = 1.125 },
+            { key = "small_glowing",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_glowing",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
     },
     {
@@ -206,10 +282,16 @@ Data.BRACKETS = {
         maxReqLevel = 45,
         defaultMargin = 25,
         defaultEnabled = false,
+        rareShardKey = "large_radiant",
         components = {
-            { key = "dream_dust",       coeff = 1.5,        prob = 75, displayKey = "dream_dust",       displayAvg = 1.5  },
-            { key = "greater_nether",   coeff = 0.4,        prob = 20, displayKey = "greater_nether",   displayAvg = 0.4  },
-            { key = "large_radiant",    coeff = 0.05,       prob = 5,  displayKey = "large_radiant",    displayAvg = 0.05 },
+            { key = "dream_dust",       coeff = 1.5,          baseCoeff = 1.125,          prob = 75, displayKey = "dream_dust",       displayAvg = 1.5,  baseDisplayAvg = 1.125 },
+            { key = "greater_nether",   coeff = 0.4,          baseCoeff = 0.3,            prob = 20, displayKey = "greater_nether",   displayAvg = 0.4,  baseDisplayAvg = 0.3   },
+            { key = "large_radiant",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_radiant",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
+        },
+        weaponComponents = {
+            { key = "dream_dust",       coeff = 0.4,          baseCoeff = 0.3,            prob = 20, displayKey = "dream_dust",       displayAvg = 0.4,  baseDisplayAvg = 0.3   },
+            { key = "greater_nether",   coeff = 1.5,          baseCoeff = 1.125,          prob = 75, displayKey = "greater_nether",   displayAvg = 1.5,  baseDisplayAvg = 1.125 },
+            { key = "large_radiant",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_radiant",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
     },
     {
@@ -221,10 +303,16 @@ Data.BRACKETS = {
         maxReqLevel = 50,
         defaultMargin = 20,
         defaultEnabled = true,
+        rareShardKey = "small_brilliant",
         components = {
-            { key = "dream_dust",       coeff = 3.0,        prob = 75, displayKey = "dream_dust",       displayAvg = 3.0  },
-            { key = "greater_eternal",  coeff = 0.33 * 0.4, prob = 20, displayKey = "lesser_eternal",   displayAvg = 0.4  },
-            { key = "small_radiant",    coeff = 0.05,       prob = 5,  displayKey = "small_radiant",    displayAvg = 0.05 },
+            { key = "dream_dust",       coeff = 3.0,          baseCoeff = 2.625,          prob = 75, displayKey = "dream_dust",       displayAvg = 3.0,  baseDisplayAvg = 2.625 },
+            { key = "greater_eternal",  coeff = THIRD * 0.4,  baseCoeff = THIRD * 0.3,    prob = 20, displayKey = "lesser_eternal",   displayAvg = 0.4,  baseDisplayAvg = 0.3   },
+            { key = "small_radiant",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_radiant",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
+        },
+        weaponComponents = {
+            { key = "dream_dust",       coeff = 0.8,          baseCoeff = 0.7,            prob = 20, displayKey = "dream_dust",       displayAvg = 0.8,  baseDisplayAvg = 0.7   },
+            { key = "greater_eternal",  coeff = THIRD * 1.5,  baseCoeff = THIRD * 1.125,  prob = 75, displayKey = "lesser_eternal",   displayAvg = 1.5,  baseDisplayAvg = 1.125 },
+            { key = "small_radiant",    coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_radiant",    displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
     },
     {
@@ -236,10 +324,16 @@ Data.BRACKETS = {
         maxReqLevel = 55,
         defaultMargin = 30,
         defaultEnabled = false,
+        rareShardKey = "large_brilliant",
         components = {
-            { key = "illusion_dust",    coeff = 1.5,        prob = 75, displayKey = "illusion_dust",    displayAvg = 1.5  },
-            { key = "greater_eternal",  coeff = 0.4,        prob = 20, displayKey = "greater_eternal",  displayAvg = 0.4  },
-            { key = "large_brilliant",  coeff = 0.05,       prob = 5,  displayKey = "large_brilliant",  displayAvg = 0.05 },
+            { key = "illusion_dust",    coeff = 1.5,          baseCoeff = 1.125,          prob = 75, displayKey = "illusion_dust",    displayAvg = 1.5,  baseDisplayAvg = 1.125 },
+            { key = "greater_eternal",  coeff = 0.4,          baseCoeff = 0.3,            prob = 20, displayKey = "greater_eternal",  displayAvg = 0.4,  baseDisplayAvg = 0.3   },
+            { key = "large_brilliant",  coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_brilliant",  displayAvg = 0.05, baseDisplayAvg = 0.05  },
+        },
+        weaponComponents = {
+            { key = "illusion_dust",    coeff = 0.4,          baseCoeff = 0.3,            prob = 20, displayKey = "illusion_dust",    displayAvg = 0.4,  baseDisplayAvg = 0.3   },
+            { key = "greater_eternal",  coeff = 1.5,          baseCoeff = 1.125,          prob = 75, displayKey = "greater_eternal",  displayAvg = 1.5,  baseDisplayAvg = 1.125 },
+            { key = "large_brilliant",  coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_brilliant",  displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
     },
     {
@@ -251,10 +345,16 @@ Data.BRACKETS = {
         maxReqLevel = 60,
         defaultMargin = 30,
         defaultEnabled = false,
+        rareShardKey = "large_brilliant",
         components = {
-            { key = "illusion_dust",    coeff = 3.0,        prob = 75, displayKey = "illusion_dust",    displayAvg = 3.0  },
-            { key = "greater_eternal",  coeff = 0.6,        prob = 20, displayKey = "greater_eternal",  displayAvg = 0.6  },
-            { key = "large_brilliant",  coeff = 0.05,       prob = 5,  displayKey = "large_brilliant",  displayAvg = 0.05 },
+            { key = "illusion_dust",    coeff = 3.0,          baseCoeff = 2.625,          prob = 75, displayKey = "illusion_dust",    displayAvg = 3.0,  baseDisplayAvg = 2.625 },
+            { key = "greater_eternal",  coeff = 0.6,          baseCoeff = 0.5,            prob = 20, displayKey = "greater_eternal",  displayAvg = 0.6,  baseDisplayAvg = 0.5   },
+            { key = "large_brilliant",  coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_brilliant",  displayAvg = 0.05, baseDisplayAvg = 0.05  },
+        },
+        weaponComponents = {
+            { key = "illusion_dust",    coeff = 0.8,          baseCoeff = 0.7,            prob = 20, displayKey = "illusion_dust",    displayAvg = 0.8,  baseDisplayAvg = 0.7   },
+            { key = "greater_eternal",  coeff = 2.25,         baseCoeff = 1.875,          prob = 75, displayKey = "greater_eternal",  displayAvg = 2.25, baseDisplayAvg = 1.875 },
+            { key = "large_brilliant",  coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_brilliant",  displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
     },
 }
@@ -304,37 +404,220 @@ function Data:GetBracketForItemLevel(ilvl)
     return nil
 end
 
---- Validates whether an item is a standard uncommon (green) armor piece eligible for DE sniping.
---- @return boolean isValid, number|nil itemLevel, table|nil bracket
-function Data:ValidateArmorItem(itemLinkOrID, auctionQuality)
-    if auctionQuality ~= nil and auctionQuality ~= self.QUALITY_UNCOMMON then
-        return false, nil, nil
+local nonDisenchantableCache = {}
+local scanTooltip = nil
+
+local function IsSecretText(val)
+    if issecretvalue and issecretvalue(val) then
+        return true
+    end
+    if canaccessvalue and not canaccessvalue(val) then
+        return true
+    end
+    return false
+end
+
+local function LineSaysNonDisenchantable(text)
+    if IsSecretText(text) or type(text) ~= "string" or text == "" then
+        return false
+    end
+    if ITEM_DISENCHANT_NOT_DISENCHANTABLE and ITEM_DISENCHANT_NOT_DISENCHANTABLE ~= ""
+        and text:find(ITEM_DISENCHANT_NOT_DISENCHANTABLE, 1, true) then
+        return true
+    end
+    local lower = text:lower()
+    if lower:find("cannot be disenchanted", 1, true)
+        or lower:find("ne peut pas \195\170tre d\195\169senchant\195\169", 1, true)
+        or lower:find("ne peut pas etre desenchante", 1, true)
+        or lower:find("impossible \195\160 d\195\169senchanter", 1, true) then
+        return true
+    end
+    return false
+end
+
+--- Checks whether an item is flagged as non-disenchantable (e.g. crafted Enchanter wands,
+--- vendor/custom crafted weapons with "Cannot be disenchanted", fishing poles, thrown, tools).
+--- Caches confirmed results per itemID for zero repeated overhead.
+function Data:IsNonDisenchantable(itemLinkOrID)
+    if not itemLinkOrID then
+        return false
     end
 
-    local _, _, itemRarity, itemLevel, _, _, _, _, itemEquipLoc, _, _, classID = self.GetItemInfo(itemLinkOrID)
+    local itemID
+    if type(itemLinkOrID) == "number" then
+        itemID = itemLinkOrID
+    elseif type(itemLinkOrID) == "string" then
+        itemID = tonumber(itemLinkOrID:match("item:(%d+)"))
+    end
+
+    if itemID then
+        if self.NON_DISENCHANTABLE_ITEM_IDS[itemID] then
+            return true
+        end
+        if nonDisenchantableCache[itemID] ~= nil then
+            return nonDisenchantableCache[itemID]
+        end
+    end
+
+    -- Quick instant check for non-disenchantable weapon subclasses (Fishing Poles, Thrown, Misc Tools)
+    local _, _, _, equipLoc, _, classID, subClassID = self.GetItemInfoInstant(itemLinkOrID)
+    if classID == self.WEAPON_CLASS_ID then
+        if not equipLoc or not self.ALLOWED_WEAPON_EQUIP_LOCS[equipLoc]
+            or (subClassID ~= nil and not self.ALLOWED_WEAPON_SUBCLASSES[subClassID]) then
+            if itemID then
+                nonDisenchantableCache[itemID] = true
+            end
+            return true
+        end
+    end
+
+    -- Modern C_TooltipInfo scan (WoW Forever / 12.x engine)
+    if C_TooltipInfo then
+        local ok, tipData = false, nil
+        if type(itemLinkOrID) == "string" and C_TooltipInfo.GetHyperlink then
+            ok, tipData = pcall(C_TooltipInfo.GetHyperlink, itemLinkOrID)
+        elseif itemID and C_TooltipInfo.GetItemByID then
+            ok, tipData = pcall(C_TooltipInfo.GetItemByID, itemID)
+        end
+        if ok and type(tipData) == "table" and type(tipData.lines) == "table" and #tipData.lines >= 2 then
+            local isPlaceholder = false
+            for i = 1, #tipData.lines do
+                local line = tipData.lines[i]
+                if line then
+                    if LineSaysNonDisenchantable(line.leftText) or LineSaysNonDisenchantable(line.rightText) then
+                        if itemID then
+                            nonDisenchantableCache[itemID] = true
+                        end
+                        return true
+                    end
+                    if i == 1 and RETRIEVING_ITEM_INFO and not IsSecretText(line.leftText)
+                        and line.leftText == RETRIEVING_ITEM_INFO then
+                        isPlaceholder = true
+                    end
+                end
+            end
+            if itemID and not isPlaceholder then
+                nonDisenchantableCache[itemID] = false
+            end
+            return false
+        end
+    end
+
+    -- Legacy Classic Era hidden GameTooltip fallback
+    if CreateFrame and WorldFrame then
+        if not scanTooltip then
+            scanTooltip = CreateFrame("GameTooltip", "SalvageSniperScanTooltip", nil, "GameTooltipTemplate")
+            scanTooltip:SetOwner(WorldFrame, "ANCHOR_NONE")
+        end
+        local link = (type(itemLinkOrID) == "string") and itemLinkOrID or (itemID and ("item:" .. tostring(itemID)) or nil)
+        if link then
+            scanTooltip:ClearLines()
+            local ok = pcall(scanTooltip.SetHyperlink, scanTooltip, link)
+            if ok then
+                local numLines = scanTooltip:NumLines() or 0
+                if numLines >= 2 then
+                    local isPlaceholder = false
+                    for i = 1, numLines do
+                        local fs = _G["SalvageSniperScanTooltipTextLeft" .. i]
+                        local txt = fs and fs:GetText()
+                        if LineSaysNonDisenchantable(txt) then
+                            if itemID then
+                                nonDisenchantableCache[itemID] = true
+                            end
+                            return true
+                        end
+                        if i == 1 and RETRIEVING_ITEM_INFO and txt == RETRIEVING_ITEM_INFO then
+                            isPlaceholder = true
+                        end
+                    end
+                    if itemID and not isPlaceholder then
+                        nonDisenchantableCache[itemID] = false
+                    end
+                end
+            end
+        end
+    end
+
+    return false
+end
+
+--- Fast check whether an itemID/link is an eligible armor or (optionally) disenchantable weapon/jewelry class/slot.
+--- @return boolean isEligible, boolean isWeapon
+function Data:IsEligibleSnipeClass(itemLinkOrID, includeWeaponsAndJewelry)
+    local _, _, _, equipLoc, _, classID, subClassID = self.GetItemInfoInstant(itemLinkOrID)
+    if classID == self.ARMOR_CLASS_ID and equipLoc then
+        if self.ALLOWED_EQUIP_LOCS[equipLoc] then
+            return true, false
+        end
+        if includeWeaponsAndJewelry and self.ALLOWED_EXTRA_ARMOR_EQUIP_LOCS[equipLoc] then
+            return true, false
+        end
+    end
+    if includeWeaponsAndJewelry and classID == self.WEAPON_CLASS_ID
+        and equipLoc and self.ALLOWED_WEAPON_EQUIP_LOCS[equipLoc]
+        and (subClassID == nil or self.ALLOWED_WEAPON_SUBCLASSES[subClassID]) then
+        return true, true
+    end
+    return false, false
+end
+
+--- Validates whether an item is an uncommon (green) armor or (optionally) weapon/jewelry eligible for DE sniping.
+--- Automatically excludes items that cannot be disenchanted (crafted wands/weapons/trinkets with "Cannot be disenchanted",
+--- fishing poles, thrown weapons, tools, shirts, tabards, relics).
+--- @return boolean|nil isValid, number|nil itemLevel, table|nil bracket, boolean isWeapon
+function Data:ValidateSnipeItem(itemLinkOrID, auctionQuality, includeWeaponsAndJewelry)
+    if auctionQuality ~= nil and auctionQuality ~= self.QUALITY_UNCOMMON then
+        return false, nil, nil, false
+    end
+
+    local _, _, itemRarity, itemLevel, _, _, _, _, itemEquipLoc, _, _, classID, subClassID = self.GetItemInfo(itemLinkOrID)
     if not itemLevel then
         -- Item info not cached yet
-        return nil, nil, nil
+        return nil, nil, nil, false
     end
 
     if itemRarity ~= self.QUALITY_UNCOMMON then
-        return false, itemLevel, nil
+        return false, itemLevel, nil, false
     end
 
-    if classID ~= self.ARMOR_CLASS_ID then
-        return false, itemLevel, nil
+    local isWeapon = false
+    if classID == self.ARMOR_CLASS_ID then
+        local validSlot = itemEquipLoc and (
+            self.ALLOWED_EQUIP_LOCS[itemEquipLoc]
+            or (includeWeaponsAndJewelry and self.ALLOWED_EXTRA_ARMOR_EQUIP_LOCS[itemEquipLoc])
+        )
+        if not validSlot then
+            return false, itemLevel, nil, false
+        end
+    elseif includeWeaponsAndJewelry and classID == self.WEAPON_CLASS_ID then
+        if not itemEquipLoc or not self.ALLOWED_WEAPON_EQUIP_LOCS[itemEquipLoc] then
+            return false, itemLevel, nil, false
+        end
+        if subClassID ~= nil and not self.ALLOWED_WEAPON_SUBCLASSES[subClassID] then
+            return false, itemLevel, nil, false
+        end
+        isWeapon = true
+    else
+        return false, itemLevel, nil, false
     end
 
-    if not itemEquipLoc or not self.ALLOWED_EQUIP_LOCS[itemEquipLoc] then
-        return false, itemLevel, nil
+    if self:IsNonDisenchantable(itemLinkOrID) then
+        return false, itemLevel, nil, isWeapon
     end
 
     local bracket = self:GetBracketForItemLevel(itemLevel)
     if not bracket then
-        return false, itemLevel, nil
+        return false, itemLevel, nil, isWeapon
     end
 
-    return true, itemLevel, bracket
+    return true, itemLevel, bracket, isWeapon
+end
+
+--- Validates whether an item is a standard uncommon (green) armor piece eligible for DE sniping.
+--- @return boolean|nil isValid, number|nil itemLevel, table|nil bracket
+function Data:ValidateArmorItem(itemLinkOrID, auctionQuality)
+    local isValid, itemLevel, bracket = self:ValidateSnipeItem(itemLinkOrID, auctionQuality, false)
+    return isValid, itemLevel, bracket
 end
 
 --- Extracts raw unit price (in copper) for a material key from the DB prices table.
@@ -461,27 +744,34 @@ function Data:CalculateEssenceArbitrage(pair, pricesTable)
     end
 end
 
---- Calculates Expected Value (in copper, after 5% AH tax) for a given bracket.
+--- Calculates Expected Value (in copper, after 5% AH tax) for an Uncommon (Green) bracket.
 --- Uses optimal essence conversion values (math.max(greater, lesser * 3)).
+--- Pass isWeapon=true for uncommon green weapons (20% Dust / 75% Essence / 5% Shard).
+--- Pass useSalvager=false for base Classic DE quantities without Arcane Salvager (+1 max bound).
 --- Missing material prices default conservatively to 0 so we never overestimate EV,
 --- and missing keys are returned in the second return value.
 --- @param bracketId string
 --- @param pricesTable table
+--- @param isWeapon boolean|nil
+--- @param useSalvager boolean|nil
 --- @return number|nil evCopper, table missingKeys, boolean isComplete
-function Data:CalculateBracketEV(bracketId, pricesTable)
+function Data:CalculateBracketEV(bracketId, pricesTable, isWeapon, useSalvager)
     local bracket = self.BRACKETS_BY_ID[bracketId]
     if not bracket then
         return nil, {}, false
     end
 
+    local withSalvager = (useSalvager ~= false)
+    local comps = (isWeapon and bracket.weaponComponents) or bracket.components
     local rawSum = 0
     local missing = {}
     local foundAny = false
 
-    for _, comp in ipairs(bracket.components) do
+    for _, comp in ipairs(comps) do
         local unitPrice = self:GetEffectiveMaterialPrice(comp.key, pricesTable)
+        local c = withSalvager and comp.coeff or (comp.baseCoeff or comp.coeff)
         if unitPrice and unitPrice > 0 then
-            rawSum = rawSum + (unitPrice * comp.coeff)
+            rawSum = rawSum + (unitPrice * c)
             foundAny = true
         else
             missing[#missing + 1] = comp.key
@@ -494,6 +784,29 @@ function Data:CalculateBracketEV(bracketId, pricesTable)
 
     local evCopper = math.floor((rawSum * self.AH_TAX_MULTIPLIER) + 0.5)
     return evCopper, missing, (#missing == 0)
+end
+
+--- Calculates Expected Value (in copper, after 5% AH tax) for a Rare (Blue, quality == 3) item.
+--- Rare items yield 100% a Shard by ilvl bracket and NEVER receive the Arcane Salvager bonus.
+function Data:CalculateRareEV(itemLevel, pricesTable)
+    if not itemLevel or itemLevel <= 0 then
+        return nil, nil
+    end
+    local shardKey
+    if itemLevel >= 16 and itemLevel <= 25 then
+        shardKey = "small_glimmering"
+    else
+        local bracket = self:GetBracketForItemLevel(itemLevel)
+        shardKey = bracket and bracket.rareShardKey or nil
+    end
+    if not shardKey then
+        return nil, nil
+    end
+    local unitPrice = self:GetMaterialPrice(shardKey, pricesTable)
+    if not unitPrice or unitPrice <= 0 then
+        return nil, shardKey
+    end
+    return math.floor((unitPrice * self.AH_TAX_MULTIPLIER) + 0.5), shardKey
 end
 
 --- Calculates maximum buyout price for a given EV and margin percentage.

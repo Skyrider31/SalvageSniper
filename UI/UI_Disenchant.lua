@@ -268,7 +268,7 @@ function UI:BuildDisenchantTab(parent)
 
     local sessLine1 = sessCard:CreateFontString(nil, "OVERLAY", FONT_TEXT)
     sessLine1:SetPoint("TOPLEFT", 10, -8)
-    sessLine1:SetPoint("RIGHT", -74, 0)
+    sessLine1:SetPoint("RIGHT", -88, 0)
     sessLine1:SetJustifyH("LEFT")
     if sessLine1.SetWordWrap then sessLine1:SetWordWrap(false) end
     sessLine1:SetText("Session DE : 0 objet  ·  Compos obtenus (-5%) : |cffA3E6350c|r")
@@ -284,13 +284,13 @@ function UI:BuildDisenchantTab(parent)
     sessLine2:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
     self.deSessionLine2 = sessLine2
 
-    local sessResetBtn = CreateFlatButton(sessCard, 56, 20, "Reset")
+    local sessResetBtn = self:BindText(CreateFlatButton(sessCard, 72, 20, "Nouveau"), "Nouveau", "New Batch")
     sessResetBtn:SetPoint("TOPRIGHT", -8, -7)
     sessResetBtn:SetStyle(COLORS.bg, COLORS.dangerFill, COLORS.border, COLORS.danger, COLORS.muted)
     sessResetBtn.onEnterTooltip = function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Réinitialiser la session DE (/ss resetde)", 0.94, 0.27, 0.27)
-        GameTooltip:AddLine("Remet à zéro le compteur d'objets désenchantés, les composants obtenus et les dépenses Sniper de cette session.", 0.8, 0.8, 0.8, true)
+        GameTooltip:SetText(Tr("Démarrer un nouveau lot DE (/ss resetde)", "Start a new DE batch (/ss resetde)"), 0.94, 0.27, 0.27)
+        GameTooltip:AddLine(Tr("Remet à zéro ce lot en cours (auto-reset aussi après 2h d'inactivité ou nouveau jour). L'historique dans l'onglet Bilan est toujours conservé.", "Resets the current batch (also auto-resets after 2h idle or on a new day). Full history in the Dashboard tab is preserved."), 0.8, 0.8, 0.8, true)
         GameTooltip:Show()
     end
     sessResetBtn:SetScript("OnClick", function()
@@ -306,24 +306,31 @@ function UI:BuildDisenchantTab(parent)
         if not Disenchant then return end
         local s = Disenchant:GetSessionSummary()
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText(Tr("Bilan de la session de désenchantement", "Disenchant Session Summary"), 0.64, 0.90, 0.21)
+        GameTooltip:SetText(Tr("Bilan du lot de désenchantement", "Current Disenchant Batch Summary"), 0.64, 0.90, 0.21)
         GameTooltip:AddDoubleLine(Tr("Objets désenchantés :", "Items disenchanted:"), tostring(s.disenchanted), 0.8, 0.8, 0.8, 1, 1, 1)
         GameTooltip:AddDoubleLine(Tr("Composants obtenus :", "Materials looted:"), TrF("%d u.  ->  |cffA3E635%s|r nets (-5%%)", "%d u.  ->  |cffA3E635%s|r net (-5%%)", s.totalLootUnits, Data:FormatMoney(s.totalLootNet)), 0.8, 0.8, 0.8, 1, 1, 1)
-        if s.spent > 0 then
+        if s.matchedSpent > 0 then
             GameTooltip:AddDoubleLine(
-                TrF("Dépensé Sniper (%d achats) :", "Sniper spent (%d buys):", s.boughtCount),
-                Data:FormatMoney(s.spent),
+                TrF("Coût des DE (%d objets) :", "Cost of DE'd (%d items):", s.matchedCount),
+                Data:FormatMoney(s.matchedSpent),
                 0.8, 0.8, 0.8, 1, 1, 1
             )
             local pColor = (s.profitVsSpent >= 0) and "|cffA3E635" or "|cffEF4444"
             local roiStr = s.roiPct and string.format(" (%+.0f%%)", s.roiPct) or ""
             GameTooltip:AddDoubleLine(
-                Tr("Profit net estimé :", "Est. net profit:"),
+                Tr("Profit réel (sur ces DE) :", "Realized profit (on DE'd):"),
                 pColor .. Data:FormatMoney(s.profitVsSpent, true) .. roiStr .. "|r",
                 0.64, 0.90, 0.21, 1, 1, 1
             )
-        else
-            GameTooltip:AddDoubleLine(Tr("Dépensé Sniper HV :", "Sniper AH spent:"), Tr("|cff6B72800c (aucun achat Sniper enregistré)|r", "|cff6B72800c (no Sniper purchases recorded)|r"), 0.7, 0.7, 0.7, 1, 1, 1)
+        end
+        if s.pendingBuysCount > 0 then
+            GameTooltip:AddDoubleLine(
+                Tr("Achats en attente de DE :", "Sniper buys awaiting DE:"),
+                TrF("%d objets (%s)", "%d items (%s)", s.pendingBuysCount, Data:FormatMoney(s.pendingBuysCost)),
+                0.7, 0.73, 0.78, 0.9, 0.9, 0.9
+            )
+        elseif s.matchedSpent == 0 then
+            GameTooltip:AddDoubleLine(Tr("Achats Sniper liés :", "Linked Sniper buys:"), Tr("|cff6B72800 (Bank Alt ou loot donjon)|r", "|cff6B72800 (Bank Alt or dungeon loot)|r"), 0.7, 0.7, 0.7, 1, 1, 1)
         end
         if s.npcValue > 0 then
             local npcColor = (s.profitVsNpc >= 0) and "|cffA3E635" or "|cffF59E0B"
@@ -331,11 +338,12 @@ function UI:BuildDisenchantTab(parent)
         end
         if s.luckDelta then
             local luckColor = (s.luckDelta >= 0) and "|cffA3E635" or "|cffF59E0B"
-            GameTooltip:AddDoubleLine(Tr("Écart vs EV théorique :", "Diff vs theoretical EV:"), luckColor .. Data:FormatMoney(s.luckDelta, true) .. "|r (EV: " .. Data:FormatMoney(s.expectedEV) .. ")", 0.7, 0.73, 0.78, 1, 1, 1)
+            local luckPctStr = s.luckPct and string.format(" (%+.0f%%)", s.luckPct) or ""
+            GameTooltip:AddDoubleLine(Tr("Écart vs EV théorique (RNG) :", "Diff vs expected EV (RNG):"), luckColor .. Data:FormatMoney(s.luckDelta, true) .. luckPctStr .. "|r (EV: " .. Data:FormatMoney(s.expectedEV) .. ")", 0.7, 0.73, 0.78, 1, 1, 1)
         end
         if #s.breakdown > 0 then
             GameTooltip:AddLine(" ")
-            GameTooltip:AddLine(Tr("Composants lootés cette session :", "Materials looted this session:"), 0.64, 0.90, 0.21)
+            GameTooltip:AddLine(Tr("Composants lootés sur ce lot :", "Materials looted this batch:"), 0.64, 0.90, 0.21)
             for _, b in ipairs(s.breakdown) do
                 GameTooltip:AddDoubleLine(
                     string.format("  %dx %s", b.qty, b.name),
@@ -344,6 +352,8 @@ function UI:BuildDisenchantTab(parent)
                 )
             end
         end
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(Tr("Auto-reset après 2h d'inactivité ou nouveau jour (Bilan conservé).", "Auto-resets after 2h idle or on a new day (Dashboard kept)."), 0.55, 0.58, 0.64)
         GameTooltip:Show()
     end)
     sessCard:SetScript("OnLeave", function()
@@ -726,39 +736,61 @@ function UI:UpdateDESessionCard()
     end
     local s = Disenchant:GetSessionSummary()
     self.deSessionLine1:SetText(TrF(
-        "Session DE : |cffF3F4F6%d|r objet%s  ·  Compos obtenus (-5%%) : |cffA3E635%s|r (%d u.)",
-        "DE Session: |cffF3F4F6%d|r item%s  ·  Mats looted (-5%%): |cffA3E635%s|r (%d u.)",
+        "Lot DE : |cffF3F4F6%d|r objet%s  ·  Loot (-5%%) : |cffA3E635%s|r (%d u.)",
+        "DE Batch: |cffF3F4F6%d|r item%s  ·  Loot (-5%%): |cffA3E635%s|r (%d u.)",
         s.disenchanted,
         s.disenchanted > 1 and "s" or "",
         Data:FormatMoney(s.totalLootNet),
         s.totalLootUnits
     ))
 
-    if s.spent > 0 then
+    if s.disenchanted > 0 and s.matchedSpent > 0 then
         local pColor = (s.profitVsSpent >= 0) and "|cffA3E635" or "|cffEF4444"
         local roiStr = s.roiPct and string.format(" (%+.0f%%)", s.roiPct) or ""
+        local pendingNote = (s.pendingBuysCount > 0)
+            and TrF("  |cff9CA3AF(reste %d)|r", "  |cff9CA3AF(%d left)|r", s.pendingBuysCount)
+            or ""
         self.deSessionLine2:SetText(TrF(
-            "Dépensé (%d achats) : |cffF3F4F6%s|r  ->  Gain estimé : %s%s%s|r",
-            "Spent (%d buys): |cffF3F4F6%s|r  ->  Est. profit: %s%s%s|r",
-            s.boughtCount,
-            Data:FormatMoney(s.spent),
+            "Coût (%d DE) : |cffF3F4F6%s|r  ->  Profit : %s%s%s|r%s",
+            "Cost (%d DE): |cffF3F4F6%s|r  ->  Profit: %s%s%s|r%s",
+            s.matchedCount,
+            Data:FormatMoney(s.matchedSpent),
             pColor,
             Data:FormatMoney(s.profitVsSpent, true),
-            roiStr
+            roiStr,
+            pendingNote
         ))
-    elseif s.disenchanted > 0 and s.npcValue > 0 then
-        local npcColor = (s.profitVsNpc >= 0) and "|cffA3E635" or "|cffF59E0B"
+    elseif s.disenchanted > 0 and s.expectedEV > 0 then
+        local luckStr = ""
+        if s.luckDelta then
+            local luckColor = (s.luckDelta >= 0) and "|cffA3E635" or "|cffF59E0B"
+            local pctStr = s.luckPct and string.format(" (%+.0f%%)", s.luckPct) or ""
+            luckStr = TrF("  ->  RNG : %s%s%s|r", "  ->  RNG: %s%s%s|r", luckColor, Data:FormatMoney(s.luckDelta, true), pctStr)
+        end
+        local npcStr = ""
+        if s.npcValue > 0 then
+            local npcColor = (s.profitVsNpc >= 0) and "|cffA3E635" or "|cffF59E0B"
+            npcStr = TrF("  ·  vs PNJ : %s%s|r", "  ·  vs Vendor: %s%s|r", npcColor, Data:FormatMoney(s.profitVsNpc, true))
+        end
         self.deSessionLine2:SetText(TrF(
-            "Dépensé (Sniper) : 0c  ·  vs PNJ : %s%s|r  (EV théorique : %s)",
-            "Spent (Sniper): 0c  ·  vs Vendor: %s%s|r  (Expected EV: %s)",
-            npcColor,
-            Data:FormatMoney(s.profitVsNpc, true),
-            Data:FormatMoney(s.expectedEV)
+            "EV attendue : |cffF3F4F6%s|r%s%s",
+            "Expected EV: |cffF3F4F6%s|r%s%s",
+            Data:FormatMoney(s.expectedEV),
+            luckStr,
+            npcStr
+        ))
+    elseif s.disenchanted == 0 and s.pendingBuysCount > 0 then
+        self.deSessionLine2:SetText(TrF(
+            "En attente : |cffF3F4F6%d|r achat%s Sniper (%s) — profit calculé dès le 1er DE.",
+            "Pending: |cffF3F4F6%d|r Sniper buy%s (%s) — profit tracks from your 1st DE.",
+            s.pendingBuysCount,
+            s.pendingBuysCount > 1 and "s" or "",
+            Data:FormatMoney(s.pendingBuysCost)
         ))
     elseif s.disenchanted > 0 then
-        self.deSessionLine2:SetText(Tr("Dépensé (Sniper) : 0c  ·  Survolez cette carte pour le détail des composants.", "Spent (Sniper): 0c  ·  Hover this card for full material breakdown."))
+        self.deSessionLine2:SetText(Tr("Survolez cette carte pour le détail complet des composants obtenus.", "Hover this card for full looted material breakdown."))
     else
-        self.deSessionLine2:SetText(Tr("Dépensé (Sniper) : 0c  ->  Achetez via Sniper HV puis désenchantez pour suivre le profit.", "Spent (Sniper): 0c  ->  Buy via AH Sniper then disenchant to track profit."))
+        self.deSessionLine2:SetText(Tr("Prêt — auto-reset après 2h d'inactivité ou nouveau jour (Bilan conservé).", "Ready — auto-resets after 2h idle or on a new day (Dashboard kept)."))
     end
 end
 
@@ -851,10 +883,14 @@ function UI:RefreshDisenchantList()
         if s and s.disenchanted > 0 then
             local lines = {}
             local profitLine = ""
-            if s.spent > 0 then
+            if s.matchedSpent > 0 then
                 local pCol = (s.profitVsSpent >= 0) and "|cffA3E635" or "|cffEF4444"
                 local roiStr = s.roiPct and string.format(" (%+.0f%%)", s.roiPct) or ""
-                profitLine = TrF("\nDépensé : %s  ->  Profit net estimé : %s%s%s|r", "\nSpent: %s  ->  Est. net profit: %s%s%s|r", Data:FormatMoney(s.spent), pCol, Data:FormatMoney(s.profitVsSpent, true), roiStr)
+                profitLine = TrF("\nCoût (%d DE) : %s  ->  Profit réel : %s%s%s|r", "\nCost (%d DE): %s  ->  Realized profit: %s%s%s|r", s.matchedCount, Data:FormatMoney(s.matchedSpent), pCol, Data:FormatMoney(s.profitVsSpent, true), roiStr)
+            elseif s.luckDelta then
+                local lCol = (s.luckDelta >= 0) and "|cffA3E635" or "|cffF59E0B"
+                local pctStr = s.luckPct and string.format(" (%+.0f%%)", s.luckPct) or ""
+                profitLine = TrF("\nEV attendue : %s  ->  RNG : %s%s%s|r", "\nExpected EV: %s  ->  RNG: %s%s%s|r", Data:FormatMoney(s.expectedEV), lCol, Data:FormatMoney(s.luckDelta, true), pctStr)
             end
             lines[#lines + 1] = TrF(
                 "|cffF3F4F6Session DE : %d objet%s désenchanté%s  ->  |cffA3E635%s|r nets (-5%%)|r%s",

@@ -42,7 +42,7 @@ function UI:BuildActionBar(parent)
     self.actionBar = bar
 
     -- Button: MAJ Compos
-    local scanBtn = CreateFlatButton(bar, 128, 28, Tr("MAJ Compos", "Scan Mats"))
+    local scanBtn = CreateFlatButton(bar, 114, 28, Tr("MAJ Compos", "Scan Mats"))
     scanBtn:SetPoint("TOPLEFT", 0, 0)
     scanBtn.onEnterTooltip = function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
@@ -61,7 +61,7 @@ function UI:BuildActionBar(parent)
 
     -- Timestamp badge (hoverable to inspect all material prices)
     local tsFrame = CreateFrame("Frame", nil, bar, BACKDROP_TEMPLATE)
-    tsFrame:SetSize(196, 28)
+    tsFrame:SetSize(134, 28)
     tsFrame:SetPoint("LEFT", scanBtn, "RIGHT", 6, 0)
     ApplyDarkBackdrop(tsFrame, COLORS.surfaceAlt, COLORS.border)
     tsFrame:EnableMouse(true)
@@ -103,7 +103,7 @@ function UI:BuildActionBar(parent)
     end)
 
     -- Toggle pill: Auto-Scan materials on AH open
-    local autoScanBtn = self:BindText(CreateFlatButton(bar, 88, 28, "Auto MAJ"), "Auto MAJ", "Auto Scan")
+    local autoScanBtn = self:BindText(CreateFlatButton(bar, 76, 28, "Auto MAJ"), "Auto MAJ", "Auto Scan")
     autoScanBtn:SetPoint("LEFT", tsFrame, "RIGHT", 6, 0)
     autoScanBtn.onEnterTooltip = function(self)
         local active = Core.db and Core.db.settings and Core.db.settings.autoScanMatsOnAH
@@ -121,8 +121,35 @@ function UI:BuildActionBar(parent)
     end)
     self.autoScanBtn = autoScanBtn
 
+    -- Cycle pill: Arcane Salvager EV mode (ALWAYS / AUTO / OFF) — supports Bank Alt sniping
+    local salvagerModeBtn = CreateFlatButton(bar, 134, 28, Tr("Salv.: Toujours", "Salv: Always"))
+    salvagerModeBtn:SetPoint("LEFT", autoScanBtn, "RIGHT", 6, 0)
+    salvagerModeBtn.onEnterTooltip = function(self)
+        local mode = Core:GetSalvagerEVMode()
+        local enabled = Core:IsSalvagerEVEnabled()
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+        GameTooltip:SetText(Tr("Bonus Arcane Salvager dans l'EV", "Arcane Salvager EV Bonus"), 0.64, 0.90, 0.21)
+        GameTooltip:AddLine(Tr("Applique le bonus +1 max (1-2 -> 1-3, moy. +0.5) sur les poussières & essences des objets VERTS (jamais sur les bleus ni éclats).", "Applies the +1 max bound bonus (1-2 -> 1-3, avg +0.5) on green Dust & Essence (never on rares or shards)."), 0.85, 0.88, 0.92, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(Tr("|cffA3E635Toujours|r : idéal Bank Alt (snipe avec EV Salvateur même sans buff).", "|cffA3E635Always|r: ideal for Bank Alts (always includes Salvager EV)."), 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine(Tr("|cffF59E0BAuto|r : actif uniquement quand votre buff / timer Salvateur est en cours.", "|cffF59E0BAuto|r: active only while your Salvager buff / timer is up."), 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine(Tr("|cff9CA3AFOff|r : désenchantement Classic de base (sans feu de camp).", "|cff9CA3AFOff|r: base Classic disenchant EV (no campfire bonus)."), 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddDoubleLine(
+            Tr("Mode actuel :", "Current mode:"),
+            string.format("%s (%s)", mode, enabled and Tr("|cffA3E635EV +Salvateur|r", "|cffA3E635Salvager ON|r") or Tr("|cff9CA3AFEV Base|r", "|cff9CA3AFBase EV|r")),
+            0.7, 0.73, 0.78, 1, 1, 1
+        )
+        GameTooltip:AddLine(Tr("Cliquez pour changer (Toujours -> Auto -> Off).", "Click to cycle (Always -> Auto -> Off)."), 0.55, 0.58, 0.64)
+        GameTooltip:Show()
+    end
+    salvagerModeBtn:SetScript("OnClick", function()
+        Core:CycleSalvagerEVMode()
+    end)
+    self.salvagerModeBtn = salvagerModeBtn
+
     -- Button: Start / Stop Sniper
-    local sniperBtn = CreateFlatButton(bar, 156, 28, "Start Sniper")
+    local sniperBtn = CreateFlatButton(bar, 138, 28, "Start Sniper")
     sniperBtn:SetPoint("TOPRIGHT", 0, 0)
     sniperBtn:SetScript("OnClick", function()
         Scanner:ToggleSniper()
@@ -265,11 +292,11 @@ function UI:BuildConfigPanel(parent)
     ApplyDarkBackdrop(container, COLORS.surface, COLORS.border)
     self.configContainer = container
 
-    -- Collapsible Header Button (left side; stops before the global margin widget)
+    -- Collapsible Header Button (left side; stops before the weapons/jewelry toggle & global margin widget)
     local toggleHeader = CreateFrame("Button", nil, container)
     toggleHeader:SetHeight(24)
     toggleHeader:SetPoint("TOPLEFT", 0, 0)
-    toggleHeader:SetPoint("TOPRIGHT", -182, 0)
+    toggleHeader:SetPoint("TOPRIGHT", -286, 0)
 
     local chevron = toggleHeader:CreateFontString(nil, "OVERLAY", FONT_TEXT)
     chevron:SetPoint("LEFT", 8, 0)
@@ -298,6 +325,27 @@ function UI:BuildConfigPanel(parent)
     marginWidget:EnableMouse(true)
     marginWidget:EnableMouseWheel(true)
     self.marginWidget = marginWidget
+
+    -- Toggle pill: Include disenchantable green weapons & jewelry (+ Armes/Bij. / + Wep/Jewel)
+    local snipeWeaponsBtn = self:BindText(CreateFlatButton(container, 96, 20, "+ Armes/Bij."), "+ Armes/Bij.", "+ Wep/Jewel")
+    snipeWeaponsBtn:SetPoint("RIGHT", marginWidget, "LEFT", -8, 0)
+    snipeWeaponsBtn.onEnterTooltip = function(self)
+        local active = Core.db and Core.db.settings and Core.db.settings.snipeWeapons
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(Tr("Inclure Armes & Bijoux verts (Sniper HV)", "Include Green Weapons & Jewelry (AH Sniper)"), 0.64, 0.90, 0.21)
+        GameTooltip:AddLine(Tr("Recherche aussi les armes vertes (EV 20% Poussière / 75% Essence / 5% Éclat) ainsi que les anneaux, colliers, bijoux, boucliers et main gauche (EV Armure 75/20/5).", "Also snipes green weapons (20% Dust / 75% Essence / 5% Shard EV) plus rings, necks, trinkets, shields & off-hands (75/20/5 Armor EV)."), 0.85, 0.88, 0.92, true)
+        GameTooltip:AddLine(Tr("Exclut automatiquement les objets non désenchantables (baguettes/armes/bijoux craft « Ne peut pas être désenchanté », cannes à pêche, armes de jet, outils, chemises, tabards, reliques).", "Automatically excludes non-disenchantable items (crafted wands/weapons/trinkets marked 'Cannot be disenchanted', fishing poles, thrown, tools, shirts, tabards, relics)."), 0.72, 0.76, 0.82, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(active and Tr("|cffA3E635Activé|r — Cliquez pour désactiver", "|cffA3E635Enabled|r — Click to disable") or Tr("|cff9CA3AFDésactivé|r — Cliquez pour activer", "|cff9CA3AFDisabled|r — Click to enable"), 0.85, 0.85, 0.85)
+        GameTooltip:Show()
+    end
+    snipeWeaponsBtn:SetScript("OnClick", function()
+        Core:EnsureDB()
+        Core.db.settings.snipeWeapons = not Core.db.settings.snipeWeapons
+        UI:UpdateControls()
+        UI:RefreshConfigPanel()
+    end)
+    self.snipeWeaponsBtn = snipeWeaponsBtn
 
     local function GetMarginWheelOrClickStep()
         return (IsShiftKeyDown and IsShiftKeyDown()) and 1 or Data.GLOBAL_MARGIN_STEP
@@ -551,15 +599,22 @@ function UI:BuildConfigPanel(parent)
         maxText:SetJustifyH("RIGHT")
 
         infoHover:SetScript("OnEnter", function(self)
+            local useSalvager = Core:IsSalvagerEVEnabled()
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetText(string.format("Tranche ilvl %s (niv. %d-%d)", bracket.label, bracket.minReqLevel, bracket.maxReqLevel), 0.64, 0.90, 0.21)
-            GameTooltip:AddLine("Formule Arcane Salvager (-5% taxe HV) :", 0.75, 0.78, 0.82)
+            GameTooltip:AddLine(
+                useSalvager
+                    and Tr("Formule Arcane Salvager (-5% taxe HV) :", "Arcane Salvager formula (-5% AH cut):")
+                    or Tr("Formule Classic de base (-5% taxe HV) :", "Base Classic formula (-5% AH cut):"),
+                0.75, 0.78, 0.82
+            )
             for _, comp in ipairs(bracket.components) do
                 local matName = Data:GetMaterialDisplayName(comp.key)
+                local activeCoeff = useSalvager and comp.coeff or (comp.baseCoeff or comp.coeff)
                 local unitP, usedConv = Data:GetEffectiveMaterialPrice(comp.key, Core.db and Core.db.prices)
                 local rightStr
                 if unitP then
-                    rightStr = Data:FormatMoney(unitP * comp.coeff)
+                    rightStr = Data:FormatMoney(unitP * activeCoeff)
                     if usedConv then
                         rightStr = rightStr .. " |cffA3E635(3xInf)|r"
                     end
@@ -567,15 +622,21 @@ function UI:BuildConfigPanel(parent)
                     rightStr = "|cffEF4444Manquant|r"
                 end
                 GameTooltip:AddDoubleLine(
-                    string.format("  %.3gx %s", comp.coeff, matName),
+                    string.format("  %.3gx %s", activeCoeff, matName),
                     rightStr,
                     0.9, 0.9, 0.9, 1, 1, 1
                 )
             end
-            local ev, maxB = Core:GetBracketMetrics(bracket.id)
+            local ev, maxB = Core:GetBracketMetrics(bracket.id, false)
             GameTooltip:AddLine(" ")
-            GameTooltip:AddDoubleLine("EV nette (x0.95)", Data:FormatMoney(ev), 0.64, 0.90, 0.21, 1, 1, 1)
-            GameTooltip:AddDoubleLine(string.format("Achat max (-%d%%)", Core:GetGlobalMargin()), Data:FormatMoney(maxB), 0.9, 0.9, 0.9, 1, 1, 1)
+            GameTooltip:AddDoubleLine(Tr("EV Armure (x0.95)", "Armor EV (x0.95)"), Data:FormatMoney(ev), 0.64, 0.90, 0.21, 1, 1, 1)
+            GameTooltip:AddDoubleLine(TrF("Achat max Armure (-%d%%)", "Armor Max Buyout (-%d%%)", Core:GetGlobalMargin()), Data:FormatMoney(maxB), 0.9, 0.9, 0.9, 1, 1, 1)
+            if Core.db and Core.db.settings and Core.db.settings.snipeWeapons then
+                local evW, maxW = Core:GetBracketMetrics(bracket.id, true)
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddDoubleLine(Tr("EV Arme 75% Ess. (x0.95)", "Weapon EV 75% Ess. (x0.95)"), Data:FormatMoney(evW), 0.96, 0.62, 0.04, 1, 1, 1)
+                GameTooltip:AddDoubleLine(TrF("Achat max Arme (-%d%%)", "Weapon Max Buyout (-%d%%)", Core:GetGlobalMargin()), Data:FormatMoney(maxW), 0.9, 0.9, 0.9, 1, 1, 1)
+            end
             GameTooltip:Show()
         end)
         infoHover:SetScript("OnLeave", function()
@@ -1319,7 +1380,11 @@ function UI:CreateFeedRow(parent, idx)
                 GameTooltip:SetText(self.deal.itemName or "Objet")
             end
             GameTooltip:AddLine(" ")
-            GameTooltip:AddLine(Tr("|cffA3E635SalvageSniper — Analyse DE|r", "|cffA3E635SalvageSniper — DE Analysis|r"))
+            if self.deal.isWeapon then
+                GameTooltip:AddLine(Tr("|cffF59E0BSalvageSniper — Analyse DE Arme (75% Essence)|r", "|cffF59E0BSalvageSniper — Weapon DE Analysis (75% Essence)|r"))
+            else
+                GameTooltip:AddLine(Tr("|cffA3E635SalvageSniper — Analyse DE|r", "|cffA3E635SalvageSniper — DE Analysis|r"))
+            end
             GameTooltip:AddDoubleLine(Tr("Tranche ilvl :", "ilvl bracket:"), string.format("%d (%s)", self.deal.itemLevel, self.deal.bracketLabel), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine(Tr("EV nette (-5%) :", "Net EV (-5%):"), Data:FormatMoney(self.deal.ev), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine(Tr("Prix d'achat :", "Buyout price:"), Data:FormatMoney(self.deal.buyoutPrice), 0.75, 0.78, 0.82, 1, 1, 1)
@@ -1484,7 +1549,11 @@ function UI:RefreshFeed()
             row.deal = deal
             row.isWheelTarget = (wheelHighlightDeal ~= nil and deal == wheelHighlightDeal)
             row.icon:SetTexture(deal.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
-            row.nameText:SetText(deal.itemLink or ("|cff1EFF00" .. (deal.itemName or "Objet") .. "|r"))
+            local displayName = deal.itemLink or ("|cff1EFF00" .. (deal.itemName or "Objet") .. "|r")
+            if deal.isWeapon then
+                displayName = "|cffF59E0B[W]|r " .. displayName
+            end
+            row.nameText:SetText(displayName)
             row.ilvlText:SetText(tostring(deal.itemLevel or "?"))
             row.priceText:SetText(Data:FormatMoney(deal.buyoutPrice))
             row.profitText:SetText(string.format(

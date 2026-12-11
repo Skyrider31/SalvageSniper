@@ -1545,6 +1545,36 @@ function UI:UpdateControls()
         end
     end
 
+    -- Arcane Salvager EV Mode pill (ALWAYS / AUTO / OFF)
+    if self.salvagerModeBtn then
+        local mode = Core:GetSalvagerEVMode()
+        if mode == "ALWAYS" then
+            self.salvagerModeBtn.label:SetText(Tr("Salv.: Toujours", "Salv: Always"))
+            self.salvagerModeBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+        elseif mode == "AUTO" then
+            local active = Core:HasActiveSalvagerBuff()
+            if active then
+                self.salvagerModeBtn.label:SetText(Tr("Salv.: Auto (ON)", "Salv: Auto (ON)"))
+                self.salvagerModeBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+            else
+                self.salvagerModeBtn.label:SetText(Tr("Salv.: Auto (OFF)", "Salv: Auto (OFF)"))
+                self.salvagerModeBtn:SetStyle(COLORS.amberFill, COLORS.rowHover, COLORS.amber, COLORS.accent, COLORS.amber)
+            end
+        else
+            self.salvagerModeBtn.label:SetText(Tr("Salv.: Non (Base)", "Salv: Off (Base)"))
+            self.salvagerModeBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
+        end
+    end
+
+    -- Include Green Weapons toggle pill
+    if self.snipeWeaponsBtn then
+        if Core.db.settings.snipeWeapons then
+            self.snipeWeaponsBtn:SetStyle(COLORS.amberFill, COLORS.accentHover, COLORS.amber, COLORS.accent, COLORS.amber)
+        else
+            self.snipeWeaponsBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
+        end
+    end
+
     -- Mousewheel buy checkbox & 3-way modifier selector
     if self.wheelCheck then
         self.wheelCheck:SetChecked(Core.db.settings.wheelBuyEnabled)
