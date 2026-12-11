@@ -368,32 +368,32 @@ function Scanner:SortDeals()
             local ia = a.itemLevel or 0
             local ib = b.itemLevel or 0
             if ia ~= ib then
-                return asc and (ia < ib) or (ia > ib)
+                if asc then return ia < ib else return ia > ib end
             end
         elseif sortBy == "BUYOUT" then
             local ba = a.buyoutPrice or 0
             local bb = b.buyoutPrice or 0
             if ba ~= bb then
-                return asc and (ba < bb) or (ba > bb)
+                if asc then return ba < bb else return ba > bb end
             end
         elseif sortBy == "DISCOUNT" then
             local da = a.discountPct or 0
             local db = b.discountPct or 0
             if da ~= db then
-                return asc and (da < db) or (da > db)
+                if asc then return da < db else return da > db end
             end
         elseif sortBy == "NAME" then
             local na = (a.itemName or ""):lower()
             local nb = (b.itemName or ""):lower()
             if na ~= nb then
-                return asc and (na < nb) or (na > nb)
+                if asc then return na < nb else return na > nb end
             end
         else
             -- "PROFIT" (default)
             local pa = a.estimatedProfit or 0
             local pb = b.estimatedProfit or 0
             if pa ~= pb then
-                return asc and (pa < pb) or (pa > pb)
+                if asc then return pa < pb else return pa > pb end
             end
         end
 
