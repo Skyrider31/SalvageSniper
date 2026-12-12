@@ -114,16 +114,20 @@ Data.ALLOWED_WEAPON_SUBCLASSES = {
 }
 
 -- Known crafted / special items that can NEVER be disenchanted (fast pre-cache exclusion;
--- dynamic tooltip scanning in Data:IsNonDisenchantable catches all others including custom server items).
+-- dynamic tooltip + crafted-wand scanning in Data:IsNonDisenchantable catches all others including custom WoW Forever wands).
 Data.NON_DISENCHANTABLE_ITEM_IDS = {
-    [11287] = true, -- Lesser Magic Wand (Enchanting craft)
-    [11288] = true, -- Greater Magic Wand (Enchanting craft)
-    [11289] = true, -- Lesser Mystic Wand (Enchanting craft)
-    [11290] = true, -- Greater Mystic Wand (Enchanting craft)
+    [11287]  = true, -- Lesser Magic Wand (Enchanting craft)
+    [11288]  = true, -- Greater Magic Wand (Enchanting craft)
+    [11289]  = true, -- Lesser Mystic Wand (Enchanting craft)
+    [11290]  = true, -- Greater Mystic Wand (Enchanting craft)
+    [249232] = true, -- Lesser Eternal Wand (WoW Forever Enchanting craft)
+    [249233] = true, -- Greater Eternal Wand (WoW Forever Enchanting craft)
+    [249234] = true, -- Dreambough Wand (WoW Forever Enchanting craft)
+    [249385] = true, -- Brilliant Wand (WoW Forever Enchanting craft)
 }
 
 -- ============================================================================
--- 19 Enchanting Materials (15 base + 4 lesser essences, strictly by Classic itemID)
+-- 22 Enchanting Materials (Classic + Magic Essences for ilvl 26-30 weapons)
 -- Fallback labels are only for debug/UI before the client cache warms up;
 -- all AH queries dynamically fetch the localized name via GetItemInfo(itemID).
 -- ============================================================================
@@ -132,6 +136,8 @@ Data.MATERIALS = {
     { key = "vision_dust",      itemID = 11137, fallbackName = "Vision Dust" },
     { key = "dream_dust",       itemID = 11176, fallbackName = "Dream Dust" },
     { key = "illusion_dust",    itemID = 16204, fallbackName = "Illusion Dust" },
+    { key = "lesser_magic",     itemID = 10938, fallbackName = "Lesser Magic Essence" },
+    { key = "greater_magic",    itemID = 10939, fallbackName = "Greater Magic Essence" },
     { key = "lesser_astral",    itemID = 10998, fallbackName = "Lesser Astral Essence" },
     { key = "greater_astral",   itemID = 11082, fallbackName = "Greater Astral Essence" },
     { key = "lesser_mystic",    itemID = 11134, fallbackName = "Lesser Mystic Essence" },
@@ -167,6 +173,7 @@ Data.ESSENCE_PAIRS = {
     { id = "nether",  label = "Néant",     labelEn = "Nether",  lesserKey = "lesser_nether",  greaterKey = "greater_nether"  },
     { id = "mystic",  label = "Mystique",  labelEn = "Mystic",  lesserKey = "lesser_mystic",  greaterKey = "greater_mystic"  },
     { id = "astral",  label = "Astrale",   labelEn = "Astral",  lesserKey = "lesser_astral",  greaterKey = "greater_astral"  },
+    { id = "magic",   label = "Magie",     labelEn = "Magic",   lesserKey = "lesser_magic",   greaterKey = "greater_magic"   },
 }
 
 function Data:GetEssencePairLabel(pair)
@@ -209,8 +216,9 @@ Data.BRACKETS = {
             { key = "large_glimmering", coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_glimmering", displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
         weaponComponents = {
+            -- WoW Forever client 1.60.1.70755: ilvl 26-30 uncommon weapons drop 75% Greater Magic Essence (NOT Greater Astral!)
             { key = "soul_dust",        coeff = 0.4,          baseCoeff = 0.3,            prob = 20, displayKey = "soul_dust",        displayAvg = 0.4,  baseDisplayAvg = 0.3   },
-            { key = "greater_astral",   coeff = 1.5,          baseCoeff = 1.125,          prob = 75, displayKey = "greater_astral",   displayAvg = 1.5,  baseDisplayAvg = 1.125 },
+            { key = "greater_magic",    coeff = 1.5,          baseCoeff = 1.125,          prob = 75, displayKey = "greater_magic",    displayAvg = 1.5,  baseDisplayAvg = 1.125 },
             { key = "large_glimmering", coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_glimmering", displayAvg = 0.05, baseDisplayAvg = 0.05  },
         },
     },
@@ -309,14 +317,16 @@ Data.BRACKETS = {
         defaultEnabled = true,
         rareShardKey = "small_brilliant",
         components = {
+            -- WoW Forever client 1.60.1.70755: ilvl 51-55 armor = 75% Dust / 22% Lesser Eternal / 3% Small Brilliant Shard
             { key = "dream_dust",       coeff = 3.0,          baseCoeff = 2.625,          prob = 75, displayKey = "dream_dust",       displayAvg = 3.0,  baseDisplayAvg = 2.625 },
-            { key = "greater_eternal",  coeff = THIRD * 0.4,  baseCoeff = THIRD * 0.3,    prob = 20, displayKey = "lesser_eternal",   displayAvg = 0.4,  baseDisplayAvg = 0.3   },
-            { key = "small_brilliant",  coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_brilliant",  displayAvg = 0.05, baseDisplayAvg = 0.05  },
+            { key = "greater_eternal",  coeff = THIRD * 0.44, baseCoeff = THIRD * 0.33,   prob = 22, displayKey = "lesser_eternal",   displayAvg = 0.44, baseDisplayAvg = 0.33  },
+            { key = "small_brilliant",  coeff = 0.03,         baseCoeff = 0.03,           prob = 3,  displayKey = "small_brilliant",  displayAvg = 0.03, baseDisplayAvg = 0.03  },
         },
         weaponComponents = {
-            { key = "dream_dust",       coeff = 0.8,          baseCoeff = 0.7,            prob = 20, displayKey = "dream_dust",       displayAvg = 0.8,  baseDisplayAvg = 0.7   },
+            -- WoW Forever client 1.60.1.70755: ilvl 51-55 weapons = 22% Dust / 75% Lesser Eternal / 3% Small Brilliant Shard
+            { key = "dream_dust",       coeff = 0.88,         baseCoeff = 0.77,           prob = 22, displayKey = "dream_dust",       displayAvg = 0.88, baseDisplayAvg = 0.77  },
             { key = "greater_eternal",  coeff = THIRD * 1.5,  baseCoeff = THIRD * 1.125,  prob = 75, displayKey = "lesser_eternal",   displayAvg = 1.5,  baseDisplayAvg = 1.125 },
-            { key = "small_brilliant",  coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "small_brilliant",  displayAvg = 0.05, baseDisplayAvg = 0.05  },
+            { key = "small_brilliant",  coeff = 0.03,         baseCoeff = 0.03,           prob = 3,  displayKey = "small_brilliant",  displayAvg = 0.03, baseDisplayAvg = 0.03  },
         },
     },
     {
@@ -330,14 +340,16 @@ Data.BRACKETS = {
         defaultEnabled = false,
         rareShardKey = "large_brilliant",
         components = {
+            -- WoW Forever client 1.60.1.70755: ilvl 56-60 armor = 75% Illusion Dust / 22% Greater Eternal / 3% Large Brilliant Shard
             { key = "illusion_dust",    coeff = 1.5,          baseCoeff = 1.125,          prob = 75, displayKey = "illusion_dust",    displayAvg = 1.5,  baseDisplayAvg = 1.125 },
-            { key = "greater_eternal",  coeff = 0.4,          baseCoeff = 0.3,            prob = 20, displayKey = "greater_eternal",  displayAvg = 0.4,  baseDisplayAvg = 0.3   },
-            { key = "large_brilliant",  coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_brilliant",  displayAvg = 0.05, baseDisplayAvg = 0.05  },
+            { key = "greater_eternal",  coeff = 0.44,         baseCoeff = 0.33,           prob = 22, displayKey = "greater_eternal",  displayAvg = 0.44, baseDisplayAvg = 0.33  },
+            { key = "large_brilliant",  coeff = 0.03,         baseCoeff = 0.03,           prob = 3,  displayKey = "large_brilliant",  displayAvg = 0.03, baseDisplayAvg = 0.03  },
         },
         weaponComponents = {
-            { key = "illusion_dust",    coeff = 0.4,          baseCoeff = 0.3,            prob = 20, displayKey = "illusion_dust",    displayAvg = 0.4,  baseDisplayAvg = 0.3   },
+            -- WoW Forever client 1.60.1.70755: ilvl 56-60 weapons = 22% Illusion Dust / 75% Greater Eternal / 3% Large Brilliant Shard
+            { key = "illusion_dust",    coeff = 0.44,         baseCoeff = 0.33,           prob = 22, displayKey = "illusion_dust",    displayAvg = 0.44, baseDisplayAvg = 0.33  },
             { key = "greater_eternal",  coeff = 1.5,          baseCoeff = 1.125,          prob = 75, displayKey = "greater_eternal",  displayAvg = 1.5,  baseDisplayAvg = 1.125 },
-            { key = "large_brilliant",  coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_brilliant",  displayAvg = 0.05, baseDisplayAvg = 0.05  },
+            { key = "large_brilliant",  coeff = 0.03,         baseCoeff = 0.03,           prob = 3,  displayKey = "large_brilliant",  displayAvg = 0.03, baseDisplayAvg = 0.03  },
         },
     },
     {
@@ -351,14 +363,16 @@ Data.BRACKETS = {
         defaultEnabled = false,
         rareShardKey = "large_brilliant",
         components = {
+            -- WoW Forever client 1.60.1.70755: ilvl 61+ armor = 75% Illusion Dust / 22% Greater Eternal (2-3) / 3% Large Brilliant Shard
             { key = "illusion_dust",    coeff = 3.0,          baseCoeff = 2.625,          prob = 75, displayKey = "illusion_dust",    displayAvg = 3.0,  baseDisplayAvg = 2.625 },
-            { key = "greater_eternal",  coeff = 0.6,          baseCoeff = 0.5,            prob = 20, displayKey = "greater_eternal",  displayAvg = 0.6,  baseDisplayAvg = 0.5   },
-            { key = "large_brilliant",  coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_brilliant",  displayAvg = 0.05, baseDisplayAvg = 0.05  },
+            { key = "greater_eternal",  coeff = 0.66,         baseCoeff = 0.55,           prob = 22, displayKey = "greater_eternal",  displayAvg = 0.66, baseDisplayAvg = 0.55  },
+            { key = "large_brilliant",  coeff = 0.03,         baseCoeff = 0.03,           prob = 3,  displayKey = "large_brilliant",  displayAvg = 0.03, baseDisplayAvg = 0.03  },
         },
         weaponComponents = {
-            { key = "illusion_dust",    coeff = 0.8,          baseCoeff = 0.7,            prob = 20, displayKey = "illusion_dust",    displayAvg = 0.8,  baseDisplayAvg = 0.7   },
+            -- WoW Forever client 1.60.1.70755: ilvl 61+ weapons = 22% Illusion Dust / 75% Greater Eternal (2-3) / 3% Large Brilliant Shard
+            { key = "illusion_dust",    coeff = 0.88,         baseCoeff = 0.77,           prob = 22, displayKey = "illusion_dust",    displayAvg = 0.88, baseDisplayAvg = 0.77  },
             { key = "greater_eternal",  coeff = 2.25,         baseCoeff = 1.875,          prob = 75, displayKey = "greater_eternal",  displayAvg = 2.25, baseDisplayAvg = 1.875 },
-            { key = "large_brilliant",  coeff = 0.05,         baseCoeff = 0.05,           prob = 5,  displayKey = "large_brilliant",  displayAvg = 0.05, baseDisplayAvg = 0.05  },
+            { key = "large_brilliant",  coeff = 0.03,         baseCoeff = 0.03,           prob = 3,  displayKey = "large_brilliant",  displayAvg = 0.03, baseDisplayAvg = 0.03  },
         },
     },
 }
@@ -421,6 +435,31 @@ local function IsSecretText(val)
     return false
 end
 
+local CREATED_BY_PATTERN = nil
+if type(ITEM_CREATED_BY) == "string" and ITEM_CREATED_BY ~= "" then
+    local stripped = ITEM_CREATED_BY:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    CREATED_BY_PATTERN = "^" .. stripped:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", ".+") .. "$"
+end
+
+local function LineSaysCraftedBy(text)
+    if IsSecretText(text) or type(text) ~= "string" or text == "" then
+        return false
+    end
+    local clean = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    if CREATED_BY_PATTERN and clean:match(CREATED_BY_PATTERN) then
+        return true
+    end
+    local lower = clean:lower()
+    if lower:find("<made by ", 1, true)
+        or lower:find("<fabriqu\195\169 par ", 1, true)
+        or lower:find("<fabrique par ", 1, true)
+        or lower:find("<hergestellt von ", 1, true)
+        or lower:find("<creado por ", 1, true) then
+        return true
+    end
+    return false
+end
+
 local function LineSaysNonDisenchantable(text)
     if IsSecretText(text) or type(text) ~= "string" or text == "" then
         return false
@@ -464,7 +503,10 @@ function Data:IsNonDisenchantable(itemLinkOrID)
     end
 
     -- Quick instant check for non-disenchantable weapon subclasses (Fishing Poles, Thrown, Misc Tools)
+    -- and custom WoW Forever Enchanting crafted wands (all Vanilla world-drop wands have itemID < 200000;
+    -- Enchanting wands do not display "Cannot be disenchanted" on their tooltip).
     local _, _, _, equipLoc, _, classID, subClassID = self.GetItemInfoInstant(itemLinkOrID)
+    local isWand = (classID == self.WEAPON_CLASS_ID and subClassID == 19)
     if classID == self.WEAPON_CLASS_ID then
         if not equipLoc or not self.ALLOWED_WEAPON_EQUIP_LOCS[equipLoc]
             or (subClassID ~= nil and not self.ALLOWED_WEAPON_SUBCLASSES[subClassID]) then
@@ -473,12 +515,18 @@ function Data:IsNonDisenchantable(itemLinkOrID)
             end
             return true
         end
+        if isWand and itemID and itemID >= 200000 then
+            nonDisenchantableCache[itemID] = true
+            return true
+        end
     end
+
+    local isFullLink = (type(itemLinkOrID) == "string")
 
     -- Modern C_TooltipInfo scan (WoW Forever / 12.x engine)
     if C_TooltipInfo then
         local ok, tipData = false, nil
-        if type(itemLinkOrID) == "string" and C_TooltipInfo.GetHyperlink then
+        if isFullLink and C_TooltipInfo.GetHyperlink then
             ok, tipData = pcall(C_TooltipInfo.GetHyperlink, itemLinkOrID)
         elseif itemID and C_TooltipInfo.GetItemByID then
             ok, tipData = pcall(C_TooltipInfo.GetItemByID, itemID)
@@ -488,7 +536,8 @@ function Data:IsNonDisenchantable(itemLinkOrID)
             for i = 1, #tipData.lines do
                 local line = tipData.lines[i]
                 if line then
-                    if LineSaysNonDisenchantable(line.leftText) or LineSaysNonDisenchantable(line.rightText) then
+                    if LineSaysNonDisenchantable(line.leftText) or LineSaysNonDisenchantable(line.rightText)
+                        or (isWand and (LineSaysCraftedBy(line.leftText) or LineSaysCraftedBy(line.rightText))) then
                         if itemID then
                             nonDisenchantableCache[itemID] = true
                         end
@@ -500,7 +549,7 @@ function Data:IsNonDisenchantable(itemLinkOrID)
                     end
                 end
             end
-            if itemID and not isPlaceholder then
+            if itemID and not isPlaceholder and (not isWand or isFullLink) then
                 nonDisenchantableCache[itemID] = false
             end
             return false
@@ -513,7 +562,7 @@ function Data:IsNonDisenchantable(itemLinkOrID)
             scanTooltip = CreateFrame("GameTooltip", "SalvageSniperScanTooltip", nil, "GameTooltipTemplate")
             scanTooltip:SetOwner(WorldFrame, "ANCHOR_NONE")
         end
-        local link = (type(itemLinkOrID) == "string") and itemLinkOrID or (itemID and ("item:" .. tostring(itemID)) or nil)
+        local link = isFullLink and itemLinkOrID or (itemID and ("item:" .. tostring(itemID)) or nil)
         if link then
             scanTooltip:ClearLines()
             local ok = pcall(scanTooltip.SetHyperlink, scanTooltip, link)
@@ -524,7 +573,7 @@ function Data:IsNonDisenchantable(itemLinkOrID)
                     for i = 1, numLines do
                         local fs = _G["SalvageSniperScanTooltipTextLeft" .. i]
                         local txt = fs and fs:GetText()
-                        if LineSaysNonDisenchantable(txt) then
+                        if LineSaysNonDisenchantable(txt) or (isWand and LineSaysCraftedBy(txt)) then
                             if itemID then
                                 nonDisenchantableCache[itemID] = true
                             end
@@ -534,7 +583,7 @@ function Data:IsNonDisenchantable(itemLinkOrID)
                             isPlaceholder = true
                         end
                     end
-                    if itemID and not isPlaceholder then
+                    if itemID and not isPlaceholder and (not isWand or isFullLink) then
                         nonDisenchantableCache[itemID] = false
                     end
                 end
@@ -797,7 +846,7 @@ function Data:CalculateRareEV(itemLevel, pricesTable)
         return nil, nil
     end
     local shardKey
-    if itemLevel >= 16 and itemLevel <= 25 then
+    if itemLevel >= 21 and itemLevel <= 25 then
         shardKey = "small_glimmering"
     else
         local bracket = self:GetBracketForItemLevel(itemLevel)
