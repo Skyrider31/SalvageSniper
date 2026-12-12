@@ -690,25 +690,22 @@ function Data:GetMaterialPrice(key, pricesTable)
     return nil
 end
 
---- Returns the optimal effective resale price (in copper) for a material,
---- accounting for free Lesser <-> Greater essence conversion:
----   effectiveGreater = math.max(greaterPrice, lesserPrice * 3)
----   effectiveLesser  = effectiveGreater / 3
+--- Returns the realistic liquid resale price (in copper) for a material:
+---   - Greater Essences: valued at their actual Greater AH price (never inflated by illiquid 3x Lesser);
+---     only falls back to 3x Lesser if Greater is missing from the AH.
+---   - Lesser Essences: valued via free liquid Combine (Greater / 3) when Greater exists
+---     (or raw Lesser price if Greater is missing), keeping EV and Real Loot 100% aligned.
+--- Note: Splitting 1 Greater -> 3 Lesser is still surfaced as an optional bonus tip in the Essence Arbitrage panel.
 --- @return number|nil effectivePrice, boolean usedConversion
 function Data:GetEffectiveMaterialPrice(key, pricesTable)
     local greaterPair = self.ESSENCE_PAIR_BY_GREATER_KEY[key]
     if greaterPair then
         local greaterPrice = self:GetMaterialPrice(greaterPair.greaterKey, pricesTable)
+        if greaterPrice then
+            return greaterPrice, false
+        end
         local lesserPrice = self:GetMaterialPrice(greaterPair.lesserKey, pricesTable)
-        if greaterPrice and lesserPrice then
-            local threeLesser = lesserPrice * 3
-            if threeLesser > greaterPrice then
-                return threeLesser, true
-            end
-            return greaterPrice, false
-        elseif greaterPrice then
-            return greaterPrice, false
-        elseif lesserPrice then
+        if lesserPrice then
             return lesserPrice * 3, true
         end
         return nil, false
@@ -716,12 +713,14 @@ function Data:GetEffectiveMaterialPrice(key, pricesTable)
 
     local lesserPair = self.ESSENCE_PAIR_BY_LESSER_KEY[key]
     if lesserPair then
-        local effectiveGreater = self:GetEffectiveMaterialPrice(lesserPair.greaterKey, pricesTable)
-        if effectiveGreater then
-            local rawLesser = self:GetMaterialPrice(lesserPair.lesserKey, pricesTable)
-            local effectiveLesser = effectiveGreater / 3
-            local usedConv = (not rawLesser) or (effectiveLesser > rawLesser)
-            return effectiveLesser, usedConv
+        local greaterPrice = self:GetMaterialPrice(lesserPair.greaterKey, pricesTable)
+        local rawLesser = self:GetMaterialPrice(lesserPair.lesserKey, pricesTable)
+        if greaterPrice then
+            local combinedLesser = greaterPrice / 3
+            local usedConv = (not rawLesser) or (combinedLesser > rawLesser)
+            return combinedLesser, usedConv
+        elseif rawLesser then
+            return rawLesser, false
         end
         return nil, false
     end
