@@ -873,6 +873,13 @@ function UI:CreateSellingRow(parent, idx)
     priceText:SetJustifyH("RIGHT")
     row.priceText = priceText
 
+    local trendText = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    trendText:SetPoint("LEFT", 250, -7)
+    trendText:SetWidth(132)
+    trendText:SetJustifyH("RIGHT")
+    trendText:Hide()
+    row.trendText = trendText
+
     -- Clickable per-row stack size override pill
     local stackBtn = CreateFlatButton(row, 66, 20, "1x1")
     stackBtn:SetPoint("LEFT", 387, 0)
@@ -970,6 +977,32 @@ function UI:CreateSellingRow(parent, idx)
             GameTooltip:AddDoubleLine(Tr("Ton prix (undercut) :", "Your price (undercut):"), Data:FormatMoney(e.unitSellPrice, false, true), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine(Tr("Revente PNJ :", "Vendor sell:"), Data:FormatMoney(e.sellPrice), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine(Tr("Revenu net (-5% HV) :", "Net payout (-5% AH):"), "|cffA3E635" .. Data:FormatMoney(e.totalNet) .. "|r", 0.64, 0.90, 0.21, 1, 1, 1)
+            if e.matKey and Core.GetMaterialPriceTrend then
+                local trend = Core:GetMaterialPriceTrend(e.matKey, "7D")
+                if trend and trend.sampleCount >= 2 then
+                    GameTooltip:AddDoubleLine(
+                        Tr("Tendance (7j) :", "Trend (7d):"),
+                        (trend.adviceColor or "|cff9CA3AF") .. (trend.adviceText or "") .. "|r",
+                        0.75, 0.78, 0.82, 1, 1, 1
+                    )
+                    if trend.avgPrice and trend.avgPrice > 0 then
+                        local rangeStr = Data:FormatMoney(trend.avgPrice, false, true)
+                        if trend.minPrice and trend.maxPrice and trend.minPrice < trend.maxPrice then
+                            rangeStr = rangeStr .. " |cff6B7280(" .. Data:FormatMoney(trend.minPrice) .. " - " .. Data:FormatMoney(trend.maxPrice) .. ")|r"
+                        end
+                        GameTooltip:AddDoubleLine(Tr("Moyenne 7j :", "7d average:"), rangeStr, 0.65, 0.69, 0.74, 0.90, 0.92, 0.95)
+                    end
+                    if trend.bestHour ~= nil and trend.hoursObserved >= 3 and trend.bestHourPrice then
+                        local diffTag = (trend.bestHourDiffPct and trend.bestHourDiffPct >= 1) and string.format(" (+%.0f%%)", trend.bestHourDiffPct) or ""
+                        GameTooltip:AddDoubleLine(
+                            Tr("Meilleure heure :", "Best hour to sell:"),
+                            string.format("|cffA3E635%02dh|r |cff9CA3AF(%s%s)|r", trend.bestHour, Data:FormatMoney(trend.bestHourPrice), diffTag),
+                            0.65, 0.69, 0.74, 1, 1, 1
+                        )
+                    end
+                end
+                GameTooltip:AddLine(Tr("|cff6B7280Clic droit : voir le graphique historique des prix|r", "|cff6B7280Right-click: open historical price chart|r"))
+            end
             if e.isSuspicious then
                 GameTooltip:AddLine(Tr("Alerte : ", "Warning: ") .. (e.suspiciousReason or Tr("Prix suspect", "Suspicious price")) .. (e.manualOverride and Tr(" (validé manuellement)", " (manually confirmed)") or Tr(" — bloqué par sécurité", " — safety locked")), 0.96, 0.62, 0.04, true)
                 if e.suspiciousDetail then
@@ -977,6 +1010,17 @@ function UI:CreateSellingRow(parent, idx)
                 end
             end
             GameTooltip:Show()
+        end
+    end)
+
+    row:SetScript("OnMouseUp", function(self, button)
+        if button == "RightButton" and self.entry and self.entry.matKey then
+            if UI.SetDashboardMatKey and UI.SetDashboardChartMode then
+                Core:EnsureDB()
+                Core.db.settings.dashboardMatKey = self.entry.matKey
+                Core.db.settings.dashboardChartMode = "MAT_PRICES"
+                UI:SelectTab("DASHBOARD")
+            end
         end
     end)
 
@@ -1517,6 +1561,37 @@ function UI:RefreshSellingList()
                 end
             else
                 row.priceText:SetText("|cffF59E0BAbsent HV|r")
+            end
+
+            -- Subtle Sell/Hold trend + peak-hour subline when history is available
+            local showTrendSub = false
+            if row.trendText and not (entry.isSuspicious and not entry.manualOverride)
+                and entry.matKey and Core.GetMaterialPriceTrend then
+                local trend = Core:GetMaterialPriceTrend(entry.matKey, "7D")
+                if trend and trend.sampleCount >= 2 and trend.deltaPct ~= nil then
+                    local hrTag = (trend.bestHour ~= nil and trend.hoursObserved >= 3)
+                        and string.format(" · %02dh", trend.bestHour) or ""
+                    if trend.advice == "SELL" then
+                        row.trendText:SetText(TrF("|cffA3E635Vendre +%.0f%%%s|r", "|cffA3E635Sell +%.0f%%%s|r", trend.deltaPct, hrTag))
+                        showTrendSub = true
+                    elseif trend.advice == "HOLD" then
+                        row.trendText:SetText(TrF("|cffF59E0BAttendre %.0f%%%s|r", "|cffF59E0BHold %.0f%%%s|r", trend.deltaPct, hrTag))
+                        showTrendSub = true
+                    elseif trend.bestHour ~= nil and trend.hoursObserved >= 3 then
+                        row.trendText:SetText(TrF("|cff60A5FAMoy. · pic %02dh|r", "|cff60A5FAAvg · peak %02dh|r", trend.bestHour))
+                        showTrendSub = true
+                    end
+                end
+            end
+            if row.trendText then
+                row.priceText:ClearAllPoints()
+                if showTrendSub then
+                    row.priceText:SetPoint("LEFT", 250, 6)
+                    row.trendText:Show()
+                else
+                    row.priceText:SetPoint("LEFT", 250, 0)
+                    row.trendText:Hide()
+                end
             end
 
             row.stackBtn.label:SetText(entry.stackLabel or "")

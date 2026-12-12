@@ -161,6 +161,53 @@ function UI:SetDashboardChartMode(mode)
     self:RefreshDashboard()
 end
 
+function UI:GetDashboardMatKey()
+    if Core.db and Core.db.settings and type(Core.db.settings.dashboardMatKey) == "string"
+        and Data.MATERIALS_BY_KEY[Core.db.settings.dashboardMatKey] then
+        return Core.db.settings.dashboardMatKey
+    end
+    return "greater_eternal"
+end
+
+function UI:SetDashboardMatKey(matKey)
+    if not matKey or not Data.MATERIALS_BY_KEY[matKey] then
+        return
+    end
+    Core:EnsureDB()
+    Core.db.settings.dashboardMatKey = matKey
+    self:RefreshDashboard()
+end
+
+function UI:CycleDashboardMat(delta)
+    local cur = self:GetDashboardMatKey()
+    local curIdx = 1
+    for i, m in ipairs(Data.MATERIALS) do
+        if m.key == cur then
+            curIdx = i
+            break
+        end
+    end
+    local n = #Data.MATERIALS
+    local nextIdx = ((curIdx - 1 + (delta or 1)) % n) + 1
+    self:SetDashboardMatKey(Data.MATERIALS[nextIdx].key)
+end
+
+function UI:GetDashboardMatView()
+    if Core.db and Core.db.settings and (Core.db.settings.dashboardMatView == "TREND" or Core.db.settings.dashboardMatView == "HOURLY") then
+        return Core.db.settings.dashboardMatView
+    end
+    return "TREND"
+end
+
+function UI:SetDashboardMatView(view)
+    if view ~= "TREND" and view ~= "HOURLY" then
+        return
+    end
+    Core:EnsureDB()
+    Core.db.settings.dashboardMatView = view
+    self:RefreshDashboard()
+end
+
 local function CreateKPICard(parent, accentColor)
     local card = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
     ApplyDarkBackdrop(card, COLORS.surface, COLORS.border)
@@ -226,11 +273,11 @@ function UI:BuildDashboardTab(parent)
     self.dashTopBar = bar
 
     local periodDefs = {
-        { id = "SESSION", fr = "Session", en = "Session", w = 54 },
-        { id = "7D",      fr = "7j",      en = "7d",      w = 28 },
-        { id = "14D",     fr = "14j",     en = "14d",     w = 32 },
-        { id = "30D",     fr = "30j",     en = "30d",     w = 32 },
-        { id = "ALL",     fr = "Tout",    en = "All",     w = 38 },
+        { id = "SESSION", fr = "Session", en = "Session", w = 50 },
+        { id = "7D",      fr = "7j",      en = "7d",      w = 26 },
+        { id = "14D",     fr = "14j",     en = "14d",     w = 30 },
+        { id = "30D",     fr = "30j",     en = "30d",     w = 30 },
+        { id = "ALL",     fr = "Tout",    en = "All",     w = 34 },
     }
     local curX = 0
     for _, def in ipairs(periodDefs) do
@@ -240,7 +287,7 @@ function UI:BuildDashboardTab(parent)
             UI:SetDashboardPeriod(def.id)
         end)
         self.dashPeriodButtons[def.id] = btn
-        curX = curX + def.w + 4
+        curX = curX + def.w + 3
     end
 
     -- Separator dot/line
@@ -249,11 +296,12 @@ function UI:BuildDashboardTab(parent)
     sep:SetPoint("LEFT", bar, "LEFT", curX + 2, 0)
     sep:SetColorTexture(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
 
-    local modeX = curX + 9
+    local modeX = curX + 8
     local modeDefs = {
-        { id = "CUMUL",      fr = "Cumul PO",   en = "Cumul. Gold", w = 76 },
-        { id = "DAILY",      fr = "Par jour",   en = "Daily",       w = 62 },
-        { id = "EV_VS_REAL", fr = "EV vs Réel", en = "EV vs Real",  w = 76 },
+        { id = "CUMUL",      fr = "Cumul",   en = "Cumul.",  w = 54 },
+        { id = "DAILY",      fr = "Jour",    en = "Daily",   w = 44 },
+        { id = "EV_VS_REAL", fr = "EV/Réel", en = "EV/Real", w = 58 },
+        { id = "MAT_PRICES", fr = "Prix",    en = "Prices",  w = 48 },
     }
     for _, def in ipairs(modeDefs) do
         local btn = self:BindText(CreateFlatButton(bar, def.w, 24, def.fr), def.fr, def.en)
@@ -262,7 +310,7 @@ function UI:BuildDashboardTab(parent)
             UI:SetDashboardChartMode(def.id)
         end)
         self.dashModeButtons[def.id] = btn
-        modeX = modeX + def.w + 4
+        modeX = modeX + def.w + 3
     end
 
     -- Reset History Button (right aligned)
@@ -371,6 +419,89 @@ function UI:BuildDashboardTab(parent)
     legendText:SetJustifyH("RIGHT")
     legendText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
     self.dashLegendText = legendText
+
+    -- Compact Material Price History Controls Bar (shown only in MAT_PRICES mode)
+    local matBar = CreateFrame("Frame", nil, graphCard)
+    matBar:SetHeight(22)
+    matBar:SetPoint("TOPLEFT", 10, -27)
+    matBar:SetPoint("TOPRIGHT", -10, -27)
+    matBar:Hide()
+    self.dashMatBar = matBar
+
+    local matPrevBtn = CreateFlatButton(matBar, 20, 20, "<")
+    matPrevBtn:SetPoint("LEFT", 0, 0)
+    matPrevBtn:SetStyle(COLORS.bg, COLORS.accentFill, COLORS.border, COLORS.accent, COLORS.text)
+    matPrevBtn:SetScript("OnClick", function()
+        UI:CycleDashboardMat(-1)
+    end)
+
+    local matBox = CreateFrame("Button", nil, matBar, BACKDROP_TEMPLATE)
+    matBox:SetSize(200, 20)
+    matBox:SetPoint("LEFT", matPrevBtn, "RIGHT", 3, 0)
+    ApplyDarkBackdrop(matBox, COLORS.bg, COLORS.border)
+    matBox:EnableMouse(true)
+    matBox:EnableMouseWheel(true)
+    matBox:SetScript("OnMouseWheel", function(_, delta)
+        UI:CycleDashboardMat(delta > 0 and -1 or 1)
+    end)
+    matBox:SetScript("OnClick", function()
+        UI:CycleDashboardMat(1)
+    end)
+    matBox:SetScript("OnEnter", function(self)
+        self:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(Tr("Sélecteur de composant", "Material Selector"), 0.64, 0.90, 0.21)
+        GameTooltip:AddLine(Tr("Molette ou clic : changer de composant (ou cliquez sur un composant dans le tableau en bas à droite).", "Mousewheel or click: switch material (or click any material in the bottom-right table)."), 0.85, 0.88, 0.92, true)
+        GameTooltip:Show()
+    end)
+    matBox:SetScript("OnLeave", function(self)
+        self:SetBackdropBorderColor(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+        GameTooltip:Hide()
+    end)
+
+    local matIcon = matBox:CreateTexture(nil, "ARTWORK")
+    matIcon:SetSize(14, 14)
+    matIcon:SetPoint("LEFT", 4, 0)
+    matIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    self.dashMatIcon = matIcon
+
+    local matNameTxt = matBox:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    matNameTxt:SetPoint("LEFT", matIcon, "RIGHT", 5, 0)
+    matNameTxt:SetPoint("RIGHT", -4, 0)
+    matNameTxt:SetJustifyH("LEFT")
+    matNameTxt:SetWordWrap(false)
+    matNameTxt:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
+    self.dashMatNameText = matNameTxt
+
+    local matNextBtn = CreateFlatButton(matBar, 20, 20, ">")
+    matNextBtn:SetPoint("LEFT", matBox, "RIGHT", 3, 0)
+    matNextBtn:SetStyle(COLORS.bg, COLORS.accentFill, COLORS.border, COLORS.accent, COLORS.text)
+    matNextBtn:SetScript("OnClick", function()
+        UI:CycleDashboardMat(1)
+    end)
+
+    -- Right sub-view pills: Trend | By Hour (0-23h)
+    self.dashMatViewButtons = {}
+    local hourlyBtn = self:BindText(CreateFlatButton(matBar, 82, 20, "Par heure"), "Par heure", "By Hour")
+    hourlyBtn:SetPoint("RIGHT", 0, 0)
+    hourlyBtn:SetScript("OnClick", function()
+        UI:SetDashboardMatView("HOURLY")
+    end)
+    self.dashMatViewButtons["HOURLY"] = hourlyBtn
+
+    local trendBtn = self:BindText(CreateFlatButton(matBar, 72, 20, "Tendance"), "Tendance", "Trend")
+    trendBtn:SetPoint("RIGHT", hourlyBtn, "LEFT", -3, 0)
+    trendBtn:SetScript("OnClick", function()
+        UI:SetDashboardMatView("TREND")
+    end)
+    self.dashMatViewButtons["TREND"] = trendBtn
+
+    local adviceTxt = matBar:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    adviceTxt:SetPoint("LEFT", matNextBtn, "RIGHT", 8, 0)
+    adviceTxt:SetPoint("RIGHT", trendBtn, "LEFT", -6, 0)
+    adviceTxt:SetJustifyH("CENTER")
+    adviceTxt:SetWordWrap(false)
+    self.dashMatAdviceText = adviceTxt
 
     -- Inner plot area (leaves 56px left for Y-axis ticks, 26px bottom for X-axis labels)
     local plot = CreateFrame("Frame", nil, graphCard, BACKDROP_TEMPLATE)
@@ -725,7 +856,17 @@ function UI:BuildDashboardTab(parent)
                 GameTooltip:AddDoubleLine(Tr("Prix unitaire HV :", "AH unit price:"), Data:FormatMoney(m.unitPrice), 0.78, 0.81, 0.85, 1, 1, 1)
                 GameTooltip:AddDoubleLine(Tr("Valeur nette (-5% HV) :", "Net value (-5% AH):"), "|cffA3E635" .. Data:FormatMoney(m.netValue) .. "|r", 0.78, 0.81, 0.85, 1, 1, 1)
                 GameTooltip:AddDoubleLine(Tr("Part des gains DE :", "Share of DE loot:"), string.format("%.1f%%", m.sharePct or 0), 0.78, 0.81, 0.85, 0.64, 0.90, 0.21)
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddLine(Tr("Cliquez pour voir la courbe de prix & meilleure heure.", "Click to inspect price history & best hour to sell."), 0.60, 0.65, 0.72, true)
                 GameTooltip:Show()
+            end
+        end)
+        row:SetScript("OnClick", function(self)
+            if self.data and self.data.matKey then
+                Core:EnsureDB()
+                Core.db.settings.dashboardMatKey = self.data.matKey
+                Core.db.settings.dashboardChartMode = "MAT_PRICES"
+                UI:RefreshDashboard()
             end
         end)
         row:SetScript("OnLeave", function(self)
@@ -745,7 +886,32 @@ function UI:ShowDashboardPointTooltip(owner, pt)
     GameTooltip:AddLine(pt.fullLabel or pt.label or "", COLORS.accent[1], COLORS.accent[2], COLORS.accent[3])
 
     local mode = self:GetDashboardChartMode()
-    if mode == "CUMUL" then
+    if mode == "MAT_PRICES" then
+        if pt.kind == "HOUR_BAR" then
+            if pt.hasData then
+                GameTooltip:AddDoubleLine(Tr("Prix moyen à cette heure :", "Avg. price at this hour:"), Data:FormatMoney(pt.price, false, true), 0.78, 0.81, 0.85, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Tr("Observations (heures) :", "Observations (hours):"), tostring(pt.samples or 1), 0.78, 0.81, 0.85, 0.85, 0.87, 0.90)
+                if pt.isBest then
+                    GameTooltip:AddLine(Tr("|cffA3E635★ Meilleure heure historique pour vendre !|r", "|cffA3E635★ Best historical hour to sell!|r"))
+                elseif pt.isWorst then
+                    GameTooltip:AddLine(Tr("|cffF59E0BHeure la plus basse en moyenne.|r", "|cffF59E0BLowest average hour.|r"))
+                end
+                if pt.isCurrentHour then
+                    GameTooltip:AddLine(Tr("|cff60A5FA• Heure actuelle|r", "|cff60A5FA• Current hour|r"))
+                end
+            else
+                GameTooltip:AddLine(Tr("Aucune donnée enregistrée sur cette tranche horaire.", "No price scans recorded at this hour yet."), 0.65, 0.69, 0.74, true)
+            end
+        else
+            GameTooltip:AddDoubleLine(Tr("Prix moyen :", "Average price:"), Data:FormatMoney(pt.price, false, true), 0.78, 0.81, 0.85, 0.64, 0.90, 0.21)
+            if pt.lo and pt.hi and pt.lo ~= pt.hi then
+                GameTooltip:AddDoubleLine(Tr("Plage (min – max) :", "Range (min – max):"), string.format("%s – %s", Data:FormatMoney(pt.lo, false, true), Data:FormatMoney(pt.hi, false, true)), 0.78, 0.81, 0.85, 1, 1, 1)
+            end
+            GameTooltip:AddDoubleLine(Tr("Scans agrégés :", "Scans aggregated:"), tostring(pt.samples or 1), 0.65, 0.69, 0.74, 0.85, 0.87, 0.90)
+        end
+        GameTooltip:Show()
+        return
+    elseif mode == "CUMUL" then
         GameTooltip:AddDoubleLine(Tr("Profit cumulé :", "Cumulative profit:"), Data:FormatMoney(pt.cumProfit, true), 0.78, 0.81, 0.85, 1, 1, 1)
         GameTooltip:AddDoubleLine(Tr("Variation :", "Delta:"), Data:FormatMoney(pt.profit, true), 0.78, 0.81, 0.85, 1, 1, 1)
         if (pt.cumEV or 0) > 0 then
@@ -799,6 +965,271 @@ function UI:UpdateDashboardControls()
             btn:SetStyle(COLORS.surface, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.muted)
         end
     end
+
+    local matView = self:GetDashboardMatView()
+    for id, btn in pairs(self.dashMatViewButtons or {}) do
+        if id == matView then
+            btn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+        else
+            btn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.muted)
+        end
+    end
+end
+
+function UI:RenderMaterialPriceGraph(period)
+    local matKey = self:GetDashboardMatKey()
+    local mat = Data.MATERIALS_BY_KEY[matKey]
+    local matView = self:GetDashboardMatView()
+    local trend = Core:GetMaterialPriceTrend(matKey, period)
+
+    if self.dashMatBar then
+        self.dashMatBar:Show()
+    end
+    self.dashPlot:ClearAllPoints()
+    self.dashPlot:SetPoint("TOPLEFT", 58, -54)
+    self.dashPlot:SetPoint("BOTTOMRIGHT", -12, 26)
+
+    if self.dashMatIcon and mat then
+        local tex = select(5, Data.GetItemInfoInstant(mat.itemID))
+        self.dashMatIcon:SetTexture(tex or "Interface\\Icons\\INV_Misc_QuestionMark")
+    end
+    if self.dashMatNameText then
+        self.dashMatNameText:SetText(Data:GetMaterialDisplayName(matKey))
+    end
+    if self.dashMatAdviceText then
+        self.dashMatAdviceText:SetText((trend.adviceColor or "|cff9CA3AF") .. (trend.adviceText or "") .. "|r")
+    end
+
+    local matName = Data:GetMaterialDisplayName(matKey)
+    if matView == "HOURLY" then
+        self.dashGraphTitle:SetText(TrF("Prix moyen par heure (00h–23h) — %s", "Avg. Price by Hour (00h–23h) — %s", matName))
+        self.dashLegendText:SetText(Tr("|cffA3E635■ Pic|r  |cff60A5FA■ Maint.|r  |cffF59E0B■ Bas|r", "|cffA3E635■ Peak|r  |cff60A5FA■ Now|r  |cffF59E0B■ Low|r"))
+    else
+        local curStr = trend.currentPrice and Data:FormatMoney(trend.currentPrice) or "—"
+        local avgStr = trend.avgPrice and Data:FormatMoney(trend.avgPrice) or "—"
+        self.dashGraphTitle:SetText(TrF("Historique de prix — %s", "Price History — %s", matName))
+        self.dashLegendText:SetText(TrF("Actuel : %s  |  Moy. : %s", "Now: %s  |  Avg: %s", curStr, avgStr))
+    end
+
+    -- Clear all columns first
+    for i = 1, MAX_CHART_COLS do
+        local col = self.dashChartCols[i]
+        col.pt = nil
+        col.hit:Hide()
+        col.hoverBand:Hide()
+        col.barA:Hide()
+        col.barB:Hide()
+        col.dotA:Hide()
+        col.dotB:Hide()
+        col.xLbl:Hide()
+        if col.lineA then col.lineA:Hide() end
+        if col.lineB then col.lineB:Hide() end
+    end
+    self.dashZeroLine:Hide()
+
+    local plotW = self.dashPlot:GetWidth()
+    local plotH = self.dashPlot:GetHeight()
+    if not plotW or plotW < 50 then plotW = 550 end
+    if not plotH or plotH < 50 then plotH = 204 end
+
+    local padTop = 10
+    local padBottom = 10
+    local usableH = math.max(40, plotH - padTop - padBottom)
+
+    local series = {}
+    local minVal, maxVal = nil, nil
+    if matView == "HOURLY" then
+        series = trend.hourSeries or {}
+        for _, pt in ipairs(series) do
+            if pt.hasData and pt.price > 0 then
+                if not minVal or pt.price < minVal then minVal = pt.price end
+                if not maxVal or pt.price > maxVal then maxVal = pt.price end
+            end
+        end
+    else
+        -- Downsample price points cleanly if > MAX_CHART_COLS
+        local raw = trend.series or {}
+        if #raw <= MAX_CHART_COLS then
+            series = raw
+        else
+            local bucket = #raw / MAX_CHART_COLS
+            for i = 1, MAX_CHART_COLS do
+                local sIdx = math.floor((i - 1) * bucket) + 1
+                local eIdx = math.min(#raw, math.floor(i * bucket))
+                if eIdx < sIdx then eIdx = sIdx end
+                local sum, lo, hi, cnt = 0, nil, nil, 0
+                for j = sIdx, eIdx do
+                    local p = raw[j]
+                    sum = sum + (p.price or 0)
+                    cnt = cnt + (p.samples or 1)
+                    if not lo or (p.lo or p.price) < lo then lo = p.lo or p.price end
+                    if not hi or (p.hi or p.price) > hi then hi = p.hi or p.price end
+                end
+                local avgP = math.floor((sum / (eIdx - sIdx + 1)) + 0.5)
+                series[#series + 1] = {
+                    kind = "PRICE_POINT",
+                    label = raw[eIdx].label,
+                    fullLabel = raw[sIdx].fullLabel .. " -> " .. raw[eIdx].fullLabel,
+                    price = avgP,
+                    lo = lo,
+                    hi = hi,
+                    samples = cnt,
+                }
+            end
+        end
+        for _, pt in ipairs(series) do
+            if pt.price and pt.price > 0 then
+                if not minVal or pt.price < minVal then minVal = pt.price end
+                if not maxVal or pt.price > maxVal then maxVal = pt.price end
+            end
+        end
+    end
+
+    -- Compute zoomed Y-axis so price variations (e.g. 3g 40s..3g 95s) are clearly visible!
+    local yMin, yMax = 0, 10000
+    if minVal and maxVal and maxVal > 0 then
+        if matView == "HOURLY" then
+            yMin = math.max(0, math.floor(minVal * 0.80))
+            yMax = math.ceil(maxVal * 1.12)
+        else
+            local span = math.max(maxVal - minVal, math.floor(maxVal * 0.12))
+            yMin = math.max(0, math.floor(minVal - (span * 0.35)))
+            yMax = math.ceil(maxVal + (span * 0.35))
+        end
+        if yMax <= yMin then
+            yMax = yMin + 100
+        end
+    end
+    local range = math.max(1, yMax - yMin)
+
+    local function ValueToY(val)
+        local ratio = (val - yMin) / range
+        if ratio < 0 then ratio = 0 elseif ratio > 1 then ratio = 1 end
+        return padBottom + (ratio * usableH)
+    end
+
+    for i = 1, GRID_LINE_COUNT do
+        local g = self.dashGridLines[i]
+        local frac = (i - 1) / (GRID_LINE_COUNT - 1)
+        local val = yMin + (frac * range)
+        local y = padBottom + (frac * usableH)
+        g.line:ClearAllPoints()
+        g.line:SetPoint("BOTTOMLEFT", self.dashPlot, "BOTTOMLEFT", 1, y)
+        g.line:SetPoint("BOTTOMRIGHT", self.dashPlot, "BOTTOMRIGHT", -1, y)
+        g.line:Show()
+        g.label:ClearAllPoints()
+        g.label:SetPoint("RIGHT", self.dashPlot, "BOTTOMLEFT", -6, y)
+        g.label:SetText(FormatAxisMoney(val))
+        g.label:Show()
+    end
+
+    if not minVal or #series == 0 then
+        self.dashEmptyText:SetText(Tr(
+            "Aucun historique pour ce composant.\nChaque scan « MAJ Compos », ouverture HV (Auto MAJ) ou scan Anti-Bait enregistre automatiquement un point horaire (filtré anti-appât) !",
+            "No price history recorded for this material yet.\nEvery 'Scan Mats', AH open (Auto Scan), or Anti-Bait pass automatically logs a bait-filtered hourly price point!"
+        ))
+        self.dashEmptyText:Show()
+        return
+    end
+    self.dashEmptyText:Hide()
+
+    -- Show average reference dashed/subtle horizontal line
+    if trend.avgPrice and trend.avgPrice >= yMin and trend.avgPrice <= yMax then
+        local yAvg = ValueToY(trend.avgPrice)
+        self.dashZeroLine:ClearAllPoints()
+        self.dashZeroLine:SetPoint("BOTTOMLEFT", self.dashPlot, "BOTTOMLEFT", 1, yAvg)
+        self.dashZeroLine:SetPoint("BOTTOMRIGHT", self.dashPlot, "BOTTOMRIGHT", -1, yAvg)
+        self.dashZeroLine:Show()
+    end
+
+    local n = #series
+    local padX = 12
+    local usableW = math.max(40, plotW - (padX * 2))
+    local colW = usableW / n
+    local lastCenterX = padX + ((n - 1) * colW) + (colW * 0.5)
+    local minLabelGap = (matView == "HOURLY") and 40 or 46
+    local lastLabelX = nil
+    local prevX, prevY = nil, nil
+
+    for i = 1, n do
+        local pt = series[i]
+        local col = self.dashChartCols[i]
+        col.pt = pt
+
+        local leftX = padX + ((i - 1) * colW)
+        local centerX = leftX + (colW * 0.5)
+
+        col.hit:ClearAllPoints()
+        col.hit:SetPoint("BOTTOMLEFT", self.dashPlot, "BOTTOMLEFT", leftX, 1)
+        col.hit:SetSize(math.max(6, colW), plotH - 2)
+        col.hit:Show()
+
+        local showLabel = false
+        if matView == "HOURLY" then
+            showLabel = (pt.hour % 3 == 0) or (pt.hour == 23)
+        else
+            if i == 1 then
+                showLabel = true
+            elseif i == n then
+                showLabel = (not lastLabelX) or ((centerX - lastLabelX) >= 38)
+            elseif lastLabelX and (centerX - lastLabelX) >= minLabelGap and (lastCenterX - centerX) >= minLabelGap then
+                showLabel = true
+            end
+        end
+        if showLabel then
+            col.xLbl:ClearAllPoints()
+            col.xLbl:SetPoint("TOP", self.dashPlot, "BOTTOMLEFT", centerX, -5)
+            col.xLbl:SetText(pt.label or "")
+            col.xLbl:Show()
+            lastLabelX = centerX
+        end
+
+        if matView == "HOURLY" then
+            if pt.hasData and pt.price > 0 then
+                local y = ValueToY(pt.price)
+                local barW = math.max(5, math.min(colW * 0.72, 18))
+                local h = math.max(3, y - padBottom)
+                col.barA:ClearAllPoints()
+                col.barA:SetPoint("BOTTOMLEFT", self.dashPlot, "BOTTOMLEFT", centerX - (barW * 0.5), padBottom)
+                col.barA:SetSize(barW, h)
+                if pt.isBest then
+                    col.barA:SetColorTexture(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 0.95)
+                elseif pt.isCurrentHour then
+                    col.barA:SetColorTexture(COLOR_BLUE[1], COLOR_BLUE[2], COLOR_BLUE[3], 0.90)
+                elseif pt.isWorst then
+                    col.barA:SetColorTexture(COLORS.amber[1], COLORS.amber[2], COLORS.amber[3], 0.85)
+                else
+                    col.barA:SetColorTexture(0.55, 0.62, 0.70, 0.60)
+                end
+                col.barA:Show()
+            end
+        else
+            local val = pt.price or 0
+            local y = ValueToY(val)
+            local areaW = math.max(3, math.min(colW - 2, 24))
+            local h = math.max(2, y - padBottom)
+            col.barA:ClearAllPoints()
+            col.barA:SetPoint("BOTTOMLEFT", self.dashPlot, "BOTTOMLEFT", centerX - (areaW * 0.5), padBottom)
+            col.barA:SetSize(areaW, h)
+            col.barA:SetColorTexture(COLOR_BLUE[1], COLOR_BLUE[2], COLOR_BLUE[3], 0.14)
+            col.barA:Show()
+
+            if prevX and col.lineA then
+                col.lineA:ClearAllPoints()
+                col.lineA:SetStartPoint("BOTTOMLEFT", self.dashPlot, prevX, prevY)
+                col.lineA:SetEndPoint("BOTTOMLEFT", self.dashPlot, centerX, y)
+                col.lineA:SetColorTexture(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+                col.lineA:Show()
+            end
+
+            col.dotA:ClearAllPoints()
+            col.dotA:SetPoint("CENTER", self.dashPlot, "BOTTOMLEFT", centerX, y)
+            col.dotA:SetColorTexture(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+            col.dotA:Show()
+
+            prevX, prevY = centerX, y
+        end
+    end
 end
 
 function UI:RenderDashboardGraph(summary)
@@ -808,6 +1239,18 @@ function UI:RenderDashboardGraph(summary)
 
     local period = summary.period
     local mode = self:GetDashboardChartMode()
+
+    if mode == "MAT_PRICES" then
+        self:RenderMaterialPriceGraph(period)
+        return
+    end
+
+    if self.dashMatBar then
+        self.dashMatBar:Hide()
+    end
+    self.dashPlot:ClearAllPoints()
+    self.dashPlot:SetPoint("TOPLEFT", 58, -30)
+    self.dashPlot:SetPoint("BOTTOMRIGHT", -12, 26)
 
     local periodLabels = {
         SESSION = Tr("Session en cours", "Current Session"),

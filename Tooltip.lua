@@ -124,6 +124,37 @@ function Tooltip:AddMaterialTooltip(tooltip, mat, itemID)
         tooltip:AddLine(Tr("En sacs : 0", "In bags: 0"), 0.55, 0.58, 0.64)
     end
 
+    -- Historical trend & best-hour advisor (7-day rolling window)
+    if Core.GetMaterialPriceTrend then
+        local trend = Core:GetMaterialPriceTrend(mat.key, "7D")
+        if trend and trend.sampleCount >= 2 then
+            tooltip:AddDoubleLine(
+                Tr("Tendance (7j) :", "Trend (7d):"),
+                (trend.adviceColor or "|cff9CA3AF") .. (trend.adviceText or "") .. "|r",
+                0.78, 0.81, 0.85, 1, 1, 1
+            )
+            if trend.avgPrice and trend.avgPrice > 0 then
+                local avgLine = FormatCoins(trend.avgPrice)
+                if trend.minPrice and trend.maxPrice and trend.minPrice < trend.maxPrice then
+                    avgLine = avgLine .. " |cff6B7280(" .. FormatCoins(trend.minPrice) .. " - " .. FormatCoins(trend.maxPrice) .. ")|r"
+                end
+                tooltip:AddDoubleLine(
+                    Tr("Moyenne 7j :", "7d average:"),
+                    avgLine,
+                    0.65, 0.69, 0.74, 0.90, 0.92, 0.95
+                )
+            end
+            if trend.bestHour ~= nil and trend.hoursObserved >= 3 and trend.bestHourPrice then
+                local diffTag = (trend.bestHourDiffPct and trend.bestHourDiffPct >= 1) and string.format(" (+%.0f%%)", trend.bestHourDiffPct) or ""
+                tooltip:AddDoubleLine(
+                    Tr("Meilleure heure :", "Best hour to sell:"),
+                    string.format("|cffA3E635%02dh|r |cff9CA3AF(%s%s)|r", trend.bestHour, FormatCoins(trend.bestHourPrice), diffTag),
+                    0.65, 0.69, 0.74, 1, 1, 1
+                )
+            end
+        end
+    end
+
     -- Essence arbitrage reminder
     local pair = Data.ESSENCE_PAIR_BY_GREATER_KEY[mat.key] or Data.ESSENCE_PAIR_BY_LESSER_KEY[mat.key]
     if pair then

@@ -327,6 +327,9 @@ function Core:InitDB()
     if type(db.marketPrices) ~= "table" then
         db.marketPrices = {}
     end
+    if type(db.priceHistory) ~= "table" then
+        db.priceHistory = {}
+    end
 
     if db.settings.dashboardPeriod ~= "SESSION"
         and db.settings.dashboardPeriod ~= "7D"
@@ -337,8 +340,15 @@ function Core:InitDB()
     end
     if db.settings.dashboardChartMode ~= "CUMUL"
         and db.settings.dashboardChartMode ~= "DAILY"
-        and db.settings.dashboardChartMode ~= "EV_VS_REAL" then
+        and db.settings.dashboardChartMode ~= "EV_VS_REAL"
+        and db.settings.dashboardChartMode ~= "MAT_PRICES" then
         db.settings.dashboardChartMode = "CUMUL"
+    end
+    if not (type(db.settings.dashboardMatKey) == "string" and Data.MATERIALS_BY_KEY[db.settings.dashboardMatKey]) then
+        db.settings.dashboardMatKey = "greater_eternal"
+    end
+    if db.settings.dashboardMatView ~= "TREND" and db.settings.dashboardMatView ~= "HOURLY" then
+        db.settings.dashboardMatView = "TREND"
     end
     if type(db.settings.antiBaitMinDiscount) ~= "number" or db.settings.antiBaitMinDiscount < 5 or db.settings.antiBaitMinDiscount > 60 then
         db.settings.antiBaitMinDiscount = 15
@@ -787,6 +797,7 @@ function Core:RecordMaterialPrice(matKey, rawPrice, nowTs)
     local refPrice = prevRef or prevPrice or price
     local refUpdatedAt = (prevRefTs and prevRefTs > 0) and prevRefTs or ts
 
+    local isLikelyBait = false
     if refPrice > 0 then
         local ageSec = math.max(0, ts - refUpdatedAt)
         if price >= math.floor(refPrice * 0.85) then
@@ -802,8 +813,10 @@ function Core:RecordMaterialPrice(matKey, rawPrice, nowTs)
             -- Genuine sustained market drop (>= 4h old reference): adapt gradually
             refPrice = math.floor((refPrice * 0.50) + (price * 0.50) + 0.5)
             refUpdatedAt = ts
+        else
+            -- Sudden drop (< 85% of recent refPrice): keep refPrice intact so repeated scans during a bait don't poison it
+            isLikelyBait = true
         end
-        -- Sudden drop (< 85% of recent refPrice): keep refPrice intact so repeated scans during a bait don't poison it
     end
 
     self.db.prices[matKey] = {
@@ -814,10 +827,291 @@ function Core:RecordMaterialPrice(matKey, rawPrice, nowTs)
         available = true,
     }
 
+    -- Record clean (non-bait, non-outlier) price point into lightweight 30-day & 24h hourly history
+    local isExtremeSpike = (refPrice > 0 and prevRef ~= nil and price > math.floor(refPrice * 2.50))
+    if not isLikelyBait and not isExtremeSpike then
+        self:RecordPriceHistoryPoint(matKey, price, ts)
+    end
+
     -- Revoke prior manual bait confirmation if price dropped even lower
     if NS.Selling and NS.Selling.manualOverrides and prevPrice and price < prevPrice then
         NS.Selling.manualOverrides[matKey] = nil
     end
+end
+
+-- ============================================================================
+-- Material Price History (30-day Hourly Buckets + 24h Clock Profile & Trend)
+-- ============================================================================
+local PRICE_HISTORY_RETENTION_SEC = 30 * 86400 -- 30 days
+local PRICE_HISTORY_MAX_POINTS = 320           -- Cap per material (~150KB total across 22 mats)
+
+function Core:RecordPriceHistoryPoint(matKey, price, nowTs)
+    if not matKey or not price or price <= 0 then
+        return
+    end
+    self:EnsureDB()
+    if type(self.db.priceHistory) ~= "table" then
+        self.db.priceHistory = {}
+    end
+    local h = self.db.priceHistory[matKey]
+    if type(h) ~= "table" then
+        h = { points = {}, byHour = {} }
+        self.db.priceHistory[matKey] = h
+    end
+    if type(h.points) ~= "table" then
+        h.points = {}
+    end
+    if type(h.byHour) ~= "table" then
+        h.byHour = {}
+    end
+
+    local ts = nowTs or time()
+    local hourEpoch = math.floor(ts / 3600) * 3600
+
+    -- 1. Aggregate into 1 bucket per clock hour so repeated AH scans never bloat SavedVariables
+    local pts = h.points
+    local last = pts[#pts]
+    if last and last.t == hourEpoch then
+        local n = (last.n or 1) + 1
+        last.p = math.floor((((last.p or price) * (n - 1)) + price) / n + 0.5)
+        last.lo = math.min(last.lo or price, price)
+        last.hi = math.max(last.hi or price, price)
+        last.n = n
+    else
+        pts[#pts + 1] = {
+            t = hourEpoch,
+            p = price,
+            lo = price,
+            hi = price,
+            n = 1,
+        }
+        -- Prune entries older than 30 days or above max cap
+        local cutoff = ts - PRICE_HISTORY_RETENTION_SEC
+        while #pts > PRICE_HISTORY_MAX_POINTS or (#pts > 1 and (pts[1].t or 0) < cutoff) do
+            table.remove(pts, 1)
+        end
+    end
+
+    -- 2. Update 24-hour clock profile (0..23 local hour) at most once per unique clock hour
+    local hourOfDay = tonumber(date("%H", ts)) or 0
+    local hb = h.byHour[hourOfDay]
+    if type(hb) ~= "table" then
+        h.byHour[hourOfDay] = {
+            ema = price,
+            n = 1,
+            lastEpoch = hourEpoch,
+        }
+    elseif hb.lastEpoch == hourEpoch then
+        -- Smoothly refine current hour's observation without double-counting the same day
+        local curAvg = (last and last.p) or price
+        if (hb.n or 1) <= 1 then
+            hb.ema = curAvg
+        else
+            local prevEma = hb.prevEma or hb.ema or curAvg
+            local alpha = (hb.n <= 4) and (1 / hb.n) or 0.25
+            hb.ema = math.floor((prevEma * (1 - alpha)) + (curAvg * alpha) + 0.5)
+        end
+    else
+        local prevEma = hb.ema or price
+        local n = (hb.n or 0) + 1
+        local alpha = (n <= 4) and (1 / n) or 0.25
+        hb.prevEma = prevEma
+        hb.ema = math.floor((prevEma * (1 - alpha)) + (price * alpha) + 0.5)
+        hb.n = n
+        hb.lastEpoch = hourEpoch
+    end
+end
+
+--- Computes historical price series, 24h hourly profile, trend %, best hour to sell,
+--- and a Sell-Now / Hold / Fair advisor for any tracked enchanting material.
+function Core:GetMaterialPriceTrend(matKey, period)
+    self:EnsureDB()
+    local nowTs = time()
+    local currentPrice = Data:GetMaterialPrice(matKey, self.db.prices)
+    local h = (type(self.db.priceHistory) == "table" and type(self.db.priceHistory[matKey]) == "table") and self.db.priceHistory[matKey] or nil
+    local allPts = (h and type(h.points) == "table") and h.points or {}
+    local byHour = (h and type(h.byHour) == "table") and h.byHour or {}
+
+    local windowSec = nil
+    if period == "SESSION" then
+        windowSec = 24 * 3600
+    elseif period == "7D" then
+        windowSec = 7 * 86400
+    elseif period == "14D" then
+        windowSec = 14 * 86400
+    elseif period == "30D" then
+        windowSec = 30 * 86400
+    end
+    local cutoff = windowSec and (nowTs - windowSec) or 0
+
+    local series = {}
+    local sumP = 0
+    local minP, maxP = nil, nil
+    for i = 1, #allPts do
+        local pt = allPts[i]
+        if pt and pt.p and pt.p > 0 and (pt.t or 0) >= cutoff then
+            local lbl = (period == "SESSION") and date("%Hh", pt.t) or date("%d/%m", pt.t)
+            series[#series + 1] = {
+                kind = "PRICE_POINT",
+                t = pt.t,
+                label = lbl,
+                fullLabel = date("%d/%m %H:00", pt.t),
+                price = pt.p,
+                lo = pt.lo or pt.p,
+                hi = pt.hi or pt.p,
+                samples = pt.n or 1,
+            }
+            sumP = sumP + pt.p
+            if not minP or pt.p < minP then minP = pt.p end
+            if not maxP or pt.p > maxP then maxP = pt.p end
+        end
+    end
+
+    -- Fallback: if the selected short window is empty but older history exists, include all points
+    if #series == 0 and #allPts > 0 then
+        for i = 1, #allPts do
+            local pt = allPts[i]
+            if pt and pt.p and pt.p > 0 then
+                series[#series + 1] = {
+                    kind = "PRICE_POINT",
+                    t = pt.t,
+                    label = date("%d/%m", pt.t),
+                    fullLabel = date("%d/%m %H:00", pt.t),
+                    price = pt.p,
+                    lo = pt.lo or pt.p,
+                    hi = pt.hi or pt.p,
+                    samples = pt.n or 1,
+                }
+                sumP = sumP + pt.p
+                if not minP or pt.p < minP then minP = pt.p end
+                if not maxP or pt.p > maxP then maxP = pt.p end
+            end
+        end
+    end
+
+    local sampleCount = #series
+    local avgPrice = (sampleCount > 0) and math.floor((sumP / sampleCount) + 0.5) or currentPrice
+    local deltaPct = nil
+    if currentPrice and currentPrice > 0 and avgPrice and avgPrice > 0 and sampleCount >= 2 then
+        deltaPct = ((currentPrice - avgPrice) / avgPrice) * 100
+    end
+
+    -- Momentum slope: compare recent third vs earlier two-thirds
+    local slopePct = nil
+    if sampleCount >= 4 then
+        local splitIdx = math.max(1, math.floor(sampleCount * 0.65))
+        local earlySum, earlyN, lateSum, lateN = 0, 0, 0, 0
+        for i = 1, sampleCount do
+            if i <= splitIdx then
+                earlySum = earlySum + series[i].price
+                earlyN = earlyN + 1
+            else
+                lateSum = lateSum + series[i].price
+                lateN = lateN + 1
+            end
+        end
+        if earlyN > 0 and lateN > 0 and earlySum > 0 then
+            local earlyAvg = earlySum / earlyN
+            local lateAvg = lateSum / lateN
+            slopePct = ((lateAvg - earlyAvg) / earlyAvg) * 100
+        end
+    end
+
+    -- Build 24-hour clock profile (00h..23h)
+    local hourSeries = {}
+    local hoursObserved = 0
+    local hourSum = 0
+    local bestHour, bestHourPrice = nil, nil
+    local worstHour, worstHourPrice = nil, nil
+    for hr = 0, 23 do
+        local hb = byHour[hr]
+        local p = (type(hb) == "table" and type(hb.ema) == "number" and hb.ema > 0) and hb.ema or nil
+        local n = (type(hb) == "table" and hb.n) or 0
+        if p then
+            hoursObserved = hoursObserved + 1
+            hourSum = hourSum + p
+            if not bestHourPrice or p > bestHourPrice then
+                bestHour = hr
+                bestHourPrice = p
+            end
+            if not worstHourPrice or p < worstHourPrice then
+                worstHour = hr
+                worstHourPrice = p
+            end
+        end
+        hourSeries[#hourSeries + 1] = {
+            kind = "HOUR_BAR",
+            hour = hr,
+            label = string.format("%02dh", hr),
+            fullLabel = string.format("%02d:00 - %02d:59", hr, hr),
+            price = p or 0,
+            hasData = (p ~= nil),
+            samples = n,
+        }
+    end
+
+    local hourOverallAvg = (hoursObserved > 0) and (hourSum / hoursObserved) or nil
+    local bestHourDiffPct = nil
+    if bestHourPrice and hourOverallAvg and hourOverallAvg > 0 and hoursObserved >= 3 then
+        bestHourDiffPct = ((bestHourPrice - hourOverallAvg) / hourOverallAvg) * 100
+    end
+
+    -- Mark best & worst hours on hourSeries for chart highlighting
+    for _, hs in ipairs(hourSeries) do
+        hs.isBest = (hoursObserved >= 3 and bestHour ~= nil and hs.hour == bestHour)
+        hs.isWorst = (hoursObserved >= 3 and worstHour ~= nil and hs.hour == worstHour and worstHour ~= bestHour)
+        hs.isCurrentHour = (hs.hour == (tonumber(date("%H", nowTs)) or -1))
+    end
+
+    -- Actionable Sell / Hold / Fair advisor
+    local advice = "NEED_DATA"
+    local adviceText = Tr("Collecte en cours (scannez l'HV plusieurs fois)", "Gathering data (scan AH over a few hours)")
+    local adviceColor = "|cff9CA3AF"
+    if deltaPct ~= nil then
+        if deltaPct >= 5 then
+            advice = "SELL"
+            adviceColor = "|cffA3E635"
+            adviceText = TrF("VENDRE (+%.0f%% vs moy.)", "SELL NOW (+%.0f%% vs avg)", deltaPct)
+        elseif deltaPct <= -5 then
+            advice = "HOLD"
+            adviceColor = "|cffF59E0B"
+            if bestHour ~= nil and hoursObserved >= 3 and bestHourDiffPct and bestHourDiffPct >= 2 then
+                adviceText = TrF("ATTENDRE (%.0f%% · pic %02dh)", "HOLD (%.0f%% · peak %02dh)", deltaPct, bestHour)
+            else
+                adviceText = TrF("ATTENDRE (%.0f%% vs moy.)", "HOLD (%.0f%% vs avg)", deltaPct)
+            end
+        else
+            advice = "FAIR"
+            adviceColor = "|cff60A5FA"
+            if bestHour ~= nil and hoursObserved >= 3 and bestHourDiffPct and bestHourDiffPct >= 4 then
+                adviceText = TrF("PRIX NORMAL (pic %02dh +%d%%)", "FAIR PRICE (peak %02dh +%d%%)", bestHour, math.floor(bestHourDiffPct + 0.5))
+            else
+                adviceText = Tr("PRIX NORMAL (dans la moyenne)", "FAIR PRICE (near average)")
+            end
+        end
+    end
+
+    return {
+        matKey = matKey,
+        currentPrice = currentPrice,
+        avgPrice = avgPrice,
+        minPrice = minP,
+        maxPrice = maxP,
+        sampleCount = sampleCount,
+        deltaPct = deltaPct,
+        slopePct = slopePct,
+        bestHour = bestHour,
+        bestHourPrice = bestHourPrice,
+        bestHourDiffPct = bestHourDiffPct,
+        worstHour = worstHour,
+        worstHourPrice = worstHourPrice,
+        hoursObserved = hoursObserved,
+        advice = advice,
+        adviceText = adviceText,
+        adviceColor = adviceColor,
+        series = series,
+        hourSeries = hourSeries,
+    }
 end
 
 -- ============================================================================
