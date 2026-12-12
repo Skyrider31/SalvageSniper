@@ -310,26 +310,128 @@ function Selling:CalculateUnitSellPrice(lowestBuyout)
     end
 end
 
---- Evaluates whether an AH price is missing or suspiciously low (bait protection).
---- @return boolean isSuspicious, string|nil reason
-function Selling:CheckBaitProtection(matKey, lowestBuyout, unitSellPrice, npcSellPrice)
+local BAIT_DROP_THRESHOLD = 0.85 -- Flag >= 15% sudden drop vs rolling ref, essence pair, or depth wall
+local BAIT_WALL_MAX_QTY = 3      -- Tiny 1..3 unit listing >= 15% below next price tier = classic bait
+
+--- Evaluates whether an AH price is missing or suspiciously low (4-layer dynamic bait protection):
+---   1. Static safety floor & NPC vendor check
+---   2. Rolling historical reference price drop (>= 15% below recent normal price)
+---   3. Essence conversion cross-check (>= 15% below 3x Lesser or Greater/3, guarded against inflated partner)
+---   4. Live commodity depth wall check (<= 3 units listed >= 15% below tier 2)
+--- @return boolean isSuspicious, string|nil shortReason, string|nil detailReason, number|nil refPrice
+function Selling:CheckBaitProtection(matKey, lowestBuyout, unitSellPrice, npcSellPrice, itemID)
     if not lowestBuyout or lowestBuyout <= 0 then
-        return true, Tr("Absent HV", "Not on AH")
+        return true, Tr("Absent HV", "Not on AH"), nil, nil
     end
     if npcSellPrice and npcSellPrice > 0 and lowestBuyout < npcSellPrice then
-        return true, Tr("Sous prix PNJ", "Below vendor")
-    end
-    local floorPrice = SAFE_FLOOR_PRICES[matKey]
-    if floorPrice and lowestBuyout < math.floor(floorPrice * 0.40) then
-        return true, Tr("Prix suspect (appât ?)", "Suspicious (bait?)")
+        return true, Tr("Sous prix PNJ", "Below vendor"), nil, nil
     end
     if not unitSellPrice or unitSellPrice <= 0 then
-        return true, Tr("Prix invalide", "Invalid price")
+        return true, Tr("Prix invalide", "Invalid price"), nil, nil
     end
     if npcSellPrice and npcSellPrice > 0 and unitSellPrice < npcSellPrice then
-        return true, Tr("Undercut < PNJ", "Undercut < vendor")
+        return true, Tr("Undercut < PNJ", "Undercut < vendor"), nil, nil
     end
-    return false, nil
+
+    local priceEntry = (Core.db and Core.db.prices and type(Core.db.prices[matKey]) == "table") and Core.db.prices[matKey] or nil
+    local refPrice = (priceEntry and type(priceEntry.refPrice) == "number" and priceEntry.refPrice > 0) and priceEntry.refPrice or nil
+
+    -- Layer 1: Static extreme safety floor
+    local floorPrice = SAFE_FLOOR_PRICES[matKey]
+    if floorPrice and lowestBuyout < math.floor(floorPrice * 0.40) then
+        return true, Tr("Appât ? (plancher)", "Bait? (floor)"), TrF("Prix HV (%s) très inférieur au plancher de sécurité.", "AH price (%s) is far below the safety floor.", Data:FormatMoneyPlain(lowestBuyout)), refPrice
+    end
+
+    -- Layer 2: Dynamic rolling reference price drop (>= 15%)
+    if refPrice and lowestBuyout < math.floor(refPrice * BAIT_DROP_THRESHOLD) then
+        local dropPct = math.floor((((refPrice - lowestBuyout) / refPrice) * 100) + 0.5)
+        local shortMsg = TrF("Appât ? (-%d%%)", "Bait? (-%d%%)", dropPct)
+        local detailMsg = TrF(
+            "Chute brutale de -%d%% : %s vs prix habituel %s.",
+            "Sudden -%d%% drop: %s vs usual price %s.",
+            dropPct,
+            Data:FormatMoneyPlain(lowestBuyout),
+            Data:FormatMoneyPlain(refPrice)
+        )
+        return true, shortMsg, detailMsg, refPrice
+    end
+
+    -- Layer 3: Essence pair cross-check (1 Greater <-> 3 Lesser free conversion)
+    if Core.db and Core.db.prices then
+        local greaterPair = Data.ESSENCE_PAIR_BY_GREATER_KEY[matKey]
+        if greaterPair then
+            local lesserP = Data:GetMaterialPrice(greaterPair.lesserKey, Core.db.prices)
+            local lesserEntry = Core.db.prices[greaterPair.lesserKey]
+            local lesserRef = (type(lesserEntry) == "table" and type(lesserEntry.refPrice) == "number" and lesserEntry.refPrice > 0) and lesserEntry.refPrice or nil
+            local partnerInflated = (lesserP and lesserRef and lesserP > math.floor(lesserRef * 1.30)) and true or false
+            if lesserP and lesserP > 0 and not partnerInflated then
+                local equivGreater = lesserP * 3
+                if lowestBuyout < math.floor(equivGreater * BAIT_DROP_THRESHOLD) then
+                    local dropPct = math.floor((((equivGreater - lowestBuyout) / equivGreater) * 100) + 0.5)
+                    local shortMsg = TrF("Appât ? (-%d%% conv.)", "Bait? (-%d%% conv.)", dropPct)
+                    local detailMsg = TrF(
+                        "Prix (%s) inférieur de -%d%% à 3x Inférieure (%s).",
+                        "Price (%s) is -%d%% below 3x Lesser (%s).",
+                        Data:FormatMoneyPlain(lowestBuyout),
+                        dropPct,
+                        Data:FormatMoneyPlain(equivGreater)
+                    )
+                    return true, shortMsg, detailMsg, equivGreater
+                end
+            end
+        else
+            local lesserPair = Data.ESSENCE_PAIR_BY_LESSER_KEY[matKey]
+            if lesserPair then
+                local greaterP = Data:GetMaterialPrice(lesserPair.greaterKey, Core.db.prices)
+                local greaterEntry = Core.db.prices[lesserPair.greaterKey]
+                local greaterRef = (type(greaterEntry) == "table" and type(greaterEntry.refPrice) == "number" and greaterEntry.refPrice > 0) and greaterEntry.refPrice or nil
+                local partnerInflated = (greaterP and greaterRef and greaterP > math.floor(greaterRef * 1.30)) and true or false
+                if greaterP and greaterP > 0 and not partnerInflated then
+                    local equivLesser = math.floor((greaterP / 3) + 0.5)
+                    if equivLesser > 0 and lowestBuyout < math.floor(equivLesser * BAIT_DROP_THRESHOLD) then
+                        local dropPct = math.floor((((equivLesser - lowestBuyout) / equivLesser) * 100) + 0.5)
+                        local shortMsg = TrF("Appât ? (-%d%% conv.)", "Bait? (-%d%% conv.)", dropPct)
+                        local detailMsg = TrF(
+                            "Prix (%s) inférieur de -%d%% à Supérieure / 3 (%s).",
+                            "Price (%s) is -%d%% below Greater / 3 (%s).",
+                            Data:FormatMoneyPlain(lowestBuyout),
+                            dropPct,
+                            Data:FormatMoneyPlain(equivLesser)
+                        )
+                        return true, shortMsg, detailMsg, equivLesser
+                    end
+                end
+            end
+        end
+    end
+
+    -- Layer 4: Live commodity depth wall check (1..3 bait units >= 15% below tier 2)
+    if itemID and Core.db and Core.db.marketPrices and Core.db.marketPrices[itemID] then
+        local mp = Core.db.marketPrices[itemID]
+        local tiers = type(mp.tiers) == "table" and mp.tiers or nil
+        local tiersFresh = tiers and #tiers >= 2 and (mp.tiersUpdatedAt or 0) > 0 and (mp.tiersUpdatedAt >= (mp.updatedAt or 0))
+        if tiersFresh then
+            local t1, t2 = tiers[1], tiers[2]
+            if t1 and t2 and t1.price and t2.price and t2.price > 0
+                and t1.price == lowestBuyout
+                and (t1.qty or 0) > 0 and (t1.qty or 0) <= BAIT_WALL_MAX_QTY
+                and t1.price < math.floor(t2.price * BAIT_DROP_THRESHOLD) then
+                local dropPct = math.floor((((t2.price - t1.price) / t2.price) * 100) + 0.5)
+                local shortMsg = TrF("Appât ? (x%d -%d%%)", "Bait? (x%d -%d%%)", t1.qty, dropPct)
+                local detailMsg = TrF(
+                    "Seulement %d unité(s) à %s (-%d%% sous le palier suivant à %s).",
+                    "Only %d unit(s) at %s (-%d%% below next tier at %s).",
+                    t1.qty,
+                    Data:FormatMoneyPlain(t1.price),
+                    dropPct,
+                    Data:FormatMoneyPlain(t2.price)
+                )
+                return true, shortMsg, detailMsg, t2.price
+            end
+        end
+    end
+
+    return false, nil, nil, refPrice
 end
 
 function Selling:GetEffectiveStackMode(matKey)
@@ -420,7 +522,7 @@ function Selling:ScanBags()
 
             local lowestBuyout = Data:GetMaterialPrice(mat.key, Core.db.prices)
             local unitSellPrice = self:CalculateUnitSellPrice(lowestBuyout)
-            local isSuspicious, suspiciousReason = self:CheckBaitProtection(mat.key, lowestBuyout, unitSellPrice, sellPrice or 0)
+            local isSuspicious, suspiciousReason, suspiciousDetail, refPrice = self:CheckBaitProtection(mat.key, lowestBuyout, unitSellPrice, sellPrice or 0, mat.itemID)
             local manualOverride = self.manualOverrides[mat.key] and true or false
 
             -- Default checkbox logic: checked if safe, unchecked if suspicious unless manually overridden
@@ -461,6 +563,8 @@ function Selling:ScanBags()
                 totalNet = totalNet,
                 isSuspicious = isSuspicious,
                 suspiciousReason = suspiciousReason,
+                suspiciousDetail = suspiciousDetail,
+                refPrice = refPrice,
                 manualOverride = manualOverride,
                 checked = isChecked,
                 stackMode = stackMode,
@@ -972,11 +1076,7 @@ function Selling:ApplyDepthTiersForItem(itemID, tiers, minPrice, totalQty)
     -- Keep enchanting material cache aligned if this item is one of the 20 tracked materials
     local mat = Data.MATERIALS_BY_ID[itemID]
     if mat and resolvedMin and resolvedMin > 0 then
-        Core.db.prices[mat.key] = {
-            price = resolvedMin,
-            updatedAt = now,
-            available = true,
-        }
+        Core:RecordMaterialPrice(mat.key, resolvedMin, now)
     end
 
     local wasInFlight = (self.depthInFlightItemID == itemID)

@@ -910,17 +910,20 @@ function UI:CreateSellingRow(parent, idx)
         local e = row.entry
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         if not Core:IsAHOpen() then
-            GameTooltip:SetText("Hôtel des Ventes fermé", 0.94, 0.27, 0.27)
-            GameTooltip:AddLine("Ouvrez l'Hôtel des Ventes pour mettre en vente.", 0.8, 0.8, 0.8, true)
+            GameTooltip:SetText(Tr("Hôtel des Ventes fermé", "Auction House closed"), 0.94, 0.27, 0.27)
+            GameTooltip:AddLine(Tr("Ouvrez l'Hôtel des Ventes pour mettre en vente.", "Open the Auction House to post auctions."), 0.8, 0.8, 0.8, true)
         elseif e.isSuspicious and not e.manualOverride then
-            GameTooltip:SetText("Protection anti-appât active", 0.96, 0.62, 0.04)
-            GameTooltip:AddLine("Raison : " .. (e.suspiciousReason or "Prix suspect"), 0.9, 0.9, 0.9)
-            GameTooltip:AddLine("Cochez la case à gauche pour valider manuellement ce prix.", 0.75, 0.78, 0.82, true)
+            GameTooltip:SetText(Tr("Protection anti-appât active", "Bait protection active"), 0.96, 0.62, 0.04)
+            GameTooltip:AddLine(Tr("Raison : ", "Reason: ") .. (e.suspiciousReason or Tr("Prix suspect", "Suspicious price")), 0.95, 0.95, 0.95)
+            if e.suspiciousDetail then
+                GameTooltip:AddLine(e.suspiciousDetail, 0.96, 0.72, 0.24, true)
+            end
+            GameTooltip:AddLine(Tr("Cochez la case à gauche uniquement si vous confirmez vouloir vendre à ce prix.", "Check the box on the left only if you confirm selling at this price."), 0.75, 0.78, 0.82, true)
         else
-            GameTooltip:SetText("Mettre en vente (1 clic)", 0.64, 0.90, 0.21)
-            GameTooltip:AddDoubleLine("Prix unitaire :", Data:FormatMoney(e.unitSellPrice), 0.8, 0.8, 0.8, 1, 1, 1)
-            GameTooltip:AddDoubleLine("Piles :", e.stackLabel or "", 0.8, 0.8, 0.8, 1, 1, 1)
-            GameTooltip:AddDoubleLine("Revenu net estimé :", Data:FormatMoney(e.totalNet), 0.64, 0.90, 0.21, 1, 1, 1)
+            GameTooltip:SetText(Tr("Mettre en vente (1 clic)", "Post auction (1 click)"), 0.64, 0.90, 0.21)
+            GameTooltip:AddDoubleLine(Tr("Prix unitaire :", "Unit price:"), Data:FormatMoney(e.unitSellPrice), 0.8, 0.8, 0.8, 1, 1, 1)
+            GameTooltip:AddDoubleLine(Tr("Piles :", "Stacks:"), e.stackLabel or "", 0.8, 0.8, 0.8, 1, 1, 1)
+            GameTooltip:AddDoubleLine(Tr("Revenu net estimé :", "Est. net payout:"), Data:FormatMoney(e.totalNet), 0.64, 0.90, 0.21, 1, 1, 1)
         end
         GameTooltip:Show()
     end
@@ -942,11 +945,17 @@ function UI:CreateSellingRow(parent, idx)
             GameTooltip:AddLine(Tr("|cffA3E635SalvageSniper — Mise en vente|r", "|cffA3E635SalvageSniper — Posting|r"))
             GameTooltip:AddDoubleLine(Tr("Quantité en sacs :", "Quantity in bags:"), "x" .. tostring(e.totalCount), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine(Tr("Prix min. HV :", "AH min price:"), Data:FormatMoney(e.lowestBuyout, false, true), 0.75, 0.78, 0.82, 1, 1, 1)
+            if e.refPrice and e.refPrice > 0 then
+                GameTooltip:AddDoubleLine(Tr("Prix habituel (réf.) :", "Usual price (ref.):"), Data:FormatMoney(e.refPrice, false, true), 0.65, 0.69, 0.74, 0.85, 0.87, 0.90)
+            end
             GameTooltip:AddDoubleLine(Tr("Ton prix (undercut) :", "Your price (undercut):"), Data:FormatMoney(e.unitSellPrice, false, true), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine(Tr("Revente PNJ :", "Vendor sell:"), Data:FormatMoney(e.sellPrice), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine(Tr("Revenu net (-5% HV) :", "Net payout (-5% AH):"), "|cffA3E635" .. Data:FormatMoney(e.totalNet) .. "|r", 0.64, 0.90, 0.21, 1, 1, 1)
             if e.isSuspicious then
                 GameTooltip:AddLine(Tr("Alerte : ", "Warning: ") .. (e.suspiciousReason or Tr("Prix suspect", "Suspicious price")) .. (e.manualOverride and Tr(" (validé manuellement)", " (manually confirmed)") or Tr(" — bloqué par sécurité", " — safety locked")), 0.96, 0.62, 0.04, true)
+                if e.suspiciousDetail then
+                    GameTooltip:AddLine(e.suspiciousDetail, 0.96, 0.72, 0.24, true)
+                end
             end
             GameTooltip:Show()
         end

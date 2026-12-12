@@ -759,6 +759,58 @@ function Core:GetBracketMetrics(bracketId, isWeapon)
     return ev, maxBuyout, missing, isComplete
 end
 
+--- Records a freshly scanned material unit price while maintaining a bait-resistant
+--- rolling reference price (refPrice) so sudden -15%+ bait traps never poison the baseline.
+function Core:RecordMaterialPrice(matKey, rawPrice, nowTs)
+    self:EnsureDB()
+    local price = math.floor((tonumber(rawPrice) or 0) + 0.5)
+    if not matKey or price <= 0 then
+        return
+    end
+    local ts = nowTs or time()
+    local prev = self.db.prices[matKey]
+    local prevRef = (type(prev) == "table" and type(prev.refPrice) == "number" and prev.refPrice > 0) and prev.refPrice or nil
+    local prevPrice = (type(prev) == "table" and type(prev.price) == "number" and prev.price > 0) and prev.price or nil
+    local prevRefTs = (type(prev) == "table" and type(prev.refUpdatedAt) == "number" and prev.refUpdatedAt > 0)
+        and prev.refUpdatedAt
+        or (type(prev) == "table" and prev.updatedAt or 0)
+
+    local refPrice = prevRef or prevPrice or price
+    local refUpdatedAt = (prevRefTs and prevRefTs > 0) and prevRefTs or ts
+
+    if refPrice > 0 then
+        local ageSec = math.max(0, ts - refUpdatedAt)
+        if price >= math.floor(refPrice * 0.85) then
+            -- Normal market movement: smooth EMA update (or full reset if stale >= 6h)
+            if ageSec >= 6 * 3600 then
+                refPrice = price
+                refUpdatedAt = ts
+            elseif ageSec >= 60 then
+                refPrice = math.floor((refPrice * 0.75) + (price * 0.25) + 0.5)
+                refUpdatedAt = ts
+            end
+        elseif ageSec >= 4 * 3600 then
+            -- Genuine sustained market drop (>= 4h old reference): adapt gradually
+            refPrice = math.floor((refPrice * 0.50) + (price * 0.50) + 0.5)
+            refUpdatedAt = ts
+        end
+        -- Sudden drop (< 85% of recent refPrice): keep refPrice intact so repeated scans during a bait don't poison it
+    end
+
+    self.db.prices[matKey] = {
+        price = price,
+        refPrice = refPrice,
+        refUpdatedAt = refUpdatedAt,
+        updatedAt = ts,
+        available = true,
+    }
+
+    -- Revoke prior manual bait confirmation if price dropped even lower
+    if NS.Selling and NS.Selling.manualOverrides and prevPrice and price < prevPrice then
+        NS.Selling.manualOverrides[matKey] = nil
+    end
+end
+
 -- ============================================================================
 -- Arcane Salvager 15-Minute Auto-Timer
 -- ============================================================================

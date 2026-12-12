@@ -824,11 +824,7 @@ function Scanner:FinalizeModernMaterialScan()
         local price = self.modernMatFound[mat.itemID]
         if price and price > 0 then
             foundCount = foundCount + 1
-            Core.db.prices[mat.key] = {
-                price = math.floor(price + 0.5),
-                updatedAt = now,
-                available = true,
-            }
+            Core:RecordMaterialPrice(mat.key, price, now)
             Core:Debug(string.format("Compo [%d] %s = %s", mat.itemID, Data:GetMaterialDisplayName(mat.key), Data:FormatMoneyPlain(price)))
         else
             local existing = Core.db.prices[mat.key]
@@ -1737,11 +1733,7 @@ function Scanner:HandleLegacyMaterialListUpdate()
 
     local now = time()
     if self.matMinUnit and self.matMinUnit > 0 then
-        Core.db.prices[mat.key] = {
-            price = math.floor(self.matMinUnit + 0.5),
-            updatedAt = now,
-            available = true,
-        }
+        Core:RecordMaterialPrice(mat.key, self.matMinUnit, now)
         if type(Core.db.marketPrices) ~= "table" then
             Core.db.marketPrices = {}
         end

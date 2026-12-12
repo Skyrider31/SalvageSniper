@@ -1,18 +1,23 @@
 # SalvageSniper
 
-**SalvageSniper** is a World of Warcraft addon (built for **WoW Forever** and **Classic Era**) designed for profitable enchanting flips—combining an Auction House sniper with customizable profit margins (0%–80%), *Arcane Salvager* Expected Value calculations, safe scroll-wheel disenchanting, fast material reselling, a per-character **Profit & RNG Dashboard** with an interactive gold profit graph, and an integrated Guide & Tips popup.
+**SalvageSniper** is a World of Warcraft addon (built for **WoW Forever** and **Classic Era**) designed for profitable enchanting flips—combining a fast Auction House sniper with combined profit margin (`0%–80%`) and flat minimum-profit filters, *Arcane Salvager* Expected Value calculations (Bank Alt friendly), optional green Weapons & Jewelry sniping, safe scroll-wheel disenchanting with FIFO batch tracking, fast material reselling with **4-layer dynamic anti-bait protection**, a per-character **Profit & RNG Dashboard**, and an integrated Guide & Tips popup.
 
 Fully bilingual (**English / French**) with automatic client detection and instant in-game switching.
 
 ## Key Features
 
-- **Auction House Sniper & Auto Material Pricing** — Automatically refreshes enchanting material prices (dusts, essences, shards) whenever you open the Auction House (toggleable via `Auto Scan` or `/ss autoscan`), scans uncommon armor across configurable item-level brackets, and flags profitable buyouts. Adjust your target profit margin on the fly (**0%–80%**) with the **mouse scroll wheel** or `+/-` buttons.
-- **Arcane Salvager EV Engine & Floating Timer HUD** — Computes accurate disenchant Expected Value (EV) tailored for *Arcane Salvager* disenchanting (after 5% AH tax), and automatically displays a **large draggable 15-minute icon & countdown HUD** at the top of your screen whenever your Salvager is active (lime → amber → pulsing red in the last 30s).
+- **Auction House Sniper & Auto Material Pricing** — Auto-opens when visiting the Auction House (`Auto Open`), refreshes enchanting material prices (dusts, essences, shards) automatically (`Auto Scan`), scans uncommon armor—plus optional **green weapons & jewelry** (`+ Wep/Jewel`, 20% Dust / 75% Essence / 5% Shard, automatically filtering out non-disenchantable crafts/tools)—across configurable `ilvl` brackets, and includes **clickable column sorting** (`Item`, `ilvl`, `Buyout`, `Est. Profit`, right-click `Discount %`) and a **1-click Arcane Salvager buy button** in the title bar.
+- **Combined Margin % + Minimum Profit Floor** — Type any exact global margin (**0%–80%**) or scroll/`+/-` by 5% (`Shift` for 1%), and combine it with a **minimum flat profit floor** (`Min: [0 s]`, mousewheel ±5s / `Shift` ±1s) to automatically skip low-silver flips that eat up Arcane Salvager time.
+- **Arcane Salvager EV Engine & Floating Timer HUD** — Computes accurate disenchant Expected Value (EV) after the 5% AH cut with an **`Always` / `Auto` / `Off`** EV mode toggle (so Bank Alts can snipe with Salvager EV while main enchanters can track live buff state or base Classic EV; applies +1 max bound strictly to green Dust & Essence, never to Shards or Rare items). Displays a **draggable 15-minute icon & countdown HUD** at the top of your screen (lime → amber → pulsing red in the last 30s).
 - **Essence Arbitrage (3:1)** — Automatically evaluates Lesser ↔ Greater essence conversions so you always value and sell essences in their most profitable form.
-- **Safe Scroll-Wheel Disenchanting** — Dedicated **Disenchant** tab that queues eligible uncommon items from your bags and lets you disenchant safely using mouse-wheel binding, excluding non-disenchantable slots and protected items.
-- **Quick Selling with Anti-Bait Protection** — Dedicated **Selling** tab to post enchanting materials in one flow with automatic undercut pricing and conservative floor-price checks to guard against suspicious bait listings.
-- **Profit & RNG Dashboard (Per-Character)** — Dedicated **Dashboard** tab featuring an interactive gold profit graph (Cumulative Gold curve, Daily Profit bars, and Theoretical EV vs Real Loot comparison), RNG luck meter, per-bracket profitability, and top looted materials across Session / 7d / 14d / 30d / All-Time windows—isolated per character so alts never mix stats.
-- **Dynamic Tooltips** — Hover over enchanting materials to see cached AH prices, over uncommon armor to view live Disenchant EV, or over the `EV (-5% AH)` column header for quick RNG & batch-size reminders.
+- **Safe Scroll-Wheel Disenchanting & FIFO Batch Tracking** — Dedicated **Disenchant** tab supporting **Enchanting / Reagent bag slots** (e.g. *Enchanted Mageweave Pouch*) and open Mailbox sessions without miscounting returned auctions. Matches Sniper purchase costs **per-bracket in FIFO order** so batch profit is accurate from item #1, with automatic clean batch reset after 2h idle or on a new day (while preserving full Dashboard history). Optional Rare (Blue) 100% Shard EV support included.
+- **Quick Selling with 4-Layer Dynamic Anti-Bait Protection** — Dedicated **Selling** tab with automatic undercut pricing, live undercut depth, scroll-wheel post/cancel, Enchanting bag support, and **4-layer anti-bait protection** that automatically locks suspicious listings until manually confirmed:
+  1. Static safety floor & vendor-price check.
+  2. **Rolling reference price** (`≥ 15%` sudden drop detection with a bait-resistant baseline that won't get poisoned by repeated scans).
+  3. **Essence conversion cross-check** (`≥ 15%` below `3× Lesser` or `Greater / 3`, guarded against inflated partner listings).
+  4. **Live commodity depth wall check** (flags tiny 1–3 unit traps sitting `≥ 15%` below the real market wall behind them).
+- **Profit & RNG Dashboard (Per-Character)** — Dedicated **Dashboard** tab featuring an interactive gold profit graph (Cumulative Gold curve, Daily Profit bars, and Theoretical EV vs Real Loot comparison with aligned essence valuation), RNG luck meter, per-bracket profitability, and top looted materials across Session / 7d / 14d / 30d / All-Time windows—isolated per character so alts never mix stats.
+- **Dynamic Tooltips** — Hover over enchanting materials to see cached AH prices, over uncommon armor/weapons/jewelry (or rare items) to view live Disenchant EV and Sniper max buyout, or over the `EV (-5% AH)` column header for quick RNG & batch-size reminders.
 - **Built-in Guide & Tips Popup** — Click the **`?`** button in the title bar (or run `/ss guide`) to open a compact, bilingual reference covering EV/RNG variance, recommended batch sizes, and profit habits.
 
 ## Profit & RNG Dashboard
@@ -30,7 +35,7 @@ Open the **Dashboard** tab (or type `/ss stats` / `/ss dashboard`, or left-click
 ## Guide & Tips (EV, RNG & Batch Sizes)
 
 ### 1. Understanding EV & RNG
-Displayed EV is a **statistical average** (75% Dust, 20% Essence, 5% Shard + *Arcane Salvager* bonus), not a guaranteed payout on any single item. Disenchant in batches to smooth out RNG variance and reliably hit your target margin.
+Displayed EV is a **statistical average** (Armor: 75% Dust / 20% Essence / 5% Shard; Weapons: 20% Dust / 75% Essence / 5% Shard + *Arcane Salvager* bonus on green Dust & Essence), not a guaranteed payout on any single item. Disenchant in batches (~100–150+ items, especially when including weapons) to smooth out RNG variance and reliably hit your target margin.
 
 ### 2. Recommended Batch Sizes & Margins
 
@@ -38,13 +43,13 @@ Displayed EV is a **statistical average** (75% Dust, 20% Essence, 5% Shard + *Ar
 | --- | --- | --- | --- |
 | `ilvl 26–45` *(lvl 21–40)* | `150–300+ items` | `10–15%` | Very low variance |
 | `ilvl 46–55` *(lvl 41–50)* | `100–150 items` *(~4 bags)* | `10–15%` | Best balance |
-| `ilvl 56–65` *(lvl 51–60)* | `200+ items min.` | `25–30%` | High volatility |
+| `ilvl 56–65` *(lvl 51–60)* | `150–200+ items` | `20–30%` | High volatility (esp. weapons) |
 
-*(You can also drop the global margin down to `0%` when targeting high-volume break-even flips.)*
+*(You can drop the global margin down to `0%` for high-volume flips and pair it with `Min: [15 s]` to filter out tiny low-value items.)*
 
 ### 3. Profit Habits
 - **Essence Arbitrage**: Always check the **Conversion** panel (`1 Greater <-> 3 Lesser`) before listing your essences—converting at the right time regularly adds **+4% to +10% net** profit.
-- **Anti-Bait Refresh**: Refresh material prices right before posting your auctions to keep undercut calculations accurate and catch bait listings.
+- **Anti-Bait Protection**: Refresh material prices right before posting; if the Selling tab locks a row in amber (`Bait? (-27%)`), hover the row to compare the current AH price against your usual reference price before deciding whether to override.
 
 ## Slash Commands
 
@@ -55,11 +60,15 @@ Displayed EV is a **statistical average** (75% Dust, 20% Essence, 5% Shard + *Ar
 | `/ss de` | Open directly on the **Disenchant** tab |
 | `/ss sell` | Open directly on the **Selling** tab |
 | `/ss scan` / `/ss start` / `/ss stop` | Scan material prices, start, or stop the AH sniper |
+| `/ss margin <0-80>` | Set global Sniper target margin percentage |
+| `/ss weapons [on\|off]` | Toggle green Weapons & Jewelry sniping |
+| `/ss salvagermode [always\|auto\|off]` | Set *Arcane Salvager* EV mode (`Always` / `Auto` / `Off`) |
 | `/ss autoscan [on\|off]` | Toggle automatic material price refresh whenever the AH opens |
+| `/ss autoopen [on\|off]` | Toggle automatically opening SalvageSniper when the AH opens |
 | `/ss timer [reset]` | Start (15:00) or stop the *Arcane Salvager* timer |
 | `/ss hud [on\|off]` | Show or hide the large floating *Arcane Salvager* timer HUD at the top of the screen |
 | `/ss tooltip [on\|off]` | Toggle AH price tooltips on enchanting materials |
-| `/ss detooltip [on\|off]` | Toggle Disenchant EV tooltips on uncommon armor |
+| `/ss detooltip [on\|off]` | Toggle Disenchant EV tooltips on eligible gear |
 | `/ss lang [en\|fr]` | Switch addon language between English and French |
 | `/ss minimap` | Show or hide the minimap button |
 | `/ss stats` / `/ss dashboard` / `/ss bilan` | Open the **Dashboard** tab (profit graph & RNG luck); `/ss stats` also prints a chat summary |
