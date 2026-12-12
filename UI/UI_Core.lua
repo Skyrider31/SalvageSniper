@@ -72,6 +72,9 @@ function UI:ApplyLanguage()
     self:UpdateSellControls()
     self:UpdateSellFooter()
     self:RefreshSellingList()
+    if self.RefreshAntiBait then
+        self:RefreshAntiBait()
+    end
     if self.RefreshDashboard then
         self:RefreshDashboard()
     end
@@ -433,7 +436,18 @@ function UI:Initialize()
 
     self:BuildSellingTab(sellTab)
 
-    -- Tab 4 Content Container: Bilan / Dashboard
+    -- Tab 4 Content Container: Anti-Bait Counter-Sniper
+    local abTab = CreateFrame("Frame", nil, f)
+    abTab:SetPoint("TOPLEFT", 0, -(TITLE_BAR_HEIGHT + TAB_BAR_HEIGHT))
+    abTab:SetPoint("BOTTOMRIGHT", 0, 0)
+    abTab:Hide()
+    self.antiBaitTabFrame = abTab
+
+    if self.BuildAntiBaitTab then
+        self:BuildAntiBaitTab(abTab)
+    end
+
+    -- Tab 5 Content Container: Bilan / Dashboard
     local dashTab = CreateFrame("Frame", nil, f)
     dashTab:SetPoint("TOPLEFT", 0, -(TITLE_BAR_HEIGHT + TAB_BAR_HEIGHT))
     dashTab:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -957,8 +971,8 @@ function UI:BuildTitleBar(parent)
     title:SetText("|cffA3E635Salvage|r|cffF3F4F6Sniper|r")
 
     -- Live 15-minute Arcane Salvager countdown pill (auto-starts when deployed)
-    local timerBtn = CreateFlatButton(header, 108, 22, Tr("Salvateur --:--", "Salvager --:--"))
-    timerBtn:SetPoint("LEFT", title, "RIGHT", 8, 0)
+    local timerBtn = CreateFlatButton(header, 102, 22, Tr("Salvateur --:--", "Salvager --:--"))
+    timerBtn:SetPoint("LEFT", title, "RIGHT", 6, 0)
     timerBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     timerBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.dim)
     timerBtn.onEnterTooltip = function(self)
@@ -986,7 +1000,7 @@ function UI:BuildTitleBar(parent)
     self.salvagerTimerBtn = timerBtn
 
     -- 1-Click Buy Arcane Salvager at AH button (right next to the timer pill)
-    local buySalvagerBtn = CreateFlatButton(header, 84, 22, "+1 HV")
+    local buySalvagerBtn = CreateFlatButton(header, 76, 22, "+1 HV")
     buySalvagerBtn:SetPoint("LEFT", timerBtn, "RIGHT", 4, 0)
     buySalvagerBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     buySalvagerBtn:SetStyle(COLORS.bg, COLORS.accentFill, COLORS.border, COLORS.accent, COLORS.muted)
@@ -1059,7 +1073,7 @@ function UI:BuildTitleBar(parent)
     -- Compact Help / Guide toggle button (?)
     local helpBtnBg = { 0.118, 0.133, 0.161, 1.00 } -- #1E2229
     local helpBtn = CreateFlatButton(header, 18, 18, "?")
-    helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -5, 0)
+    helpBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
     helpBtn:SetStyle(helpBtnBg, COLORS.accentFill, COLORS.border, COLORS.accent, COLORS.muted, COLORS.accent)
     helpBtn.onEnterTooltip = function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -1074,8 +1088,8 @@ function UI:BuildTitleBar(parent)
     self.helpBtnBg = helpBtnBg
 
     -- Sound toggle pill
-    local soundBtn = self:BindText(CreateFlatButton(header, 62, 22, "Son"), "Son", "Sound")
-    soundBtn:SetPoint("RIGHT", helpBtn, "LEFT", -5, 0)
+    local soundBtn = self:BindText(CreateFlatButton(header, 56, 22, "Son"), "Son", "Sound")
+    soundBtn:SetPoint("RIGHT", helpBtn, "LEFT", -4, 0)
     soundBtn.onEnterTooltip = function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(Tr("Alerte sonore", "Sound Alert"), 1, 1, 1)
@@ -1089,8 +1103,8 @@ function UI:BuildTitleBar(parent)
     self.soundBtn = soundBtn
 
     -- Auto-pause on deal toggle pill
-    local pauseBtn = CreateFlatButton(header, 88, 22, "Auto-Pause")
-    pauseBtn:SetPoint("RIGHT", soundBtn, "LEFT", -5, 0)
+    local pauseBtn = CreateFlatButton(header, 82, 22, "Auto-Pause")
+    pauseBtn:SetPoint("RIGHT", soundBtn, "LEFT", -4, 0)
     pauseBtn.onEnterTooltip = function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(Tr("Pause automatique sur trouvaille", "Auto-Pause on Deal"), 1, 1, 1)
@@ -1104,8 +1118,8 @@ function UI:BuildTitleBar(parent)
     self.pauseBtn = pauseBtn
 
     -- Continuous Loop vs Single-Pass toggle pill
-    local loopBtn = self:BindText(CreateFlatButton(header, 66, 22, "Boucle"), "Boucle", "Loop")
-    loopBtn:SetPoint("RIGHT", pauseBtn, "LEFT", -5, 0)
+    local loopBtn = self:BindText(CreateFlatButton(header, 58, 22, "Boucle"), "Boucle", "Loop")
+    loopBtn:SetPoint("RIGHT", pauseBtn, "LEFT", -4, 0)
     loopBtn.onEnterTooltip = function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(Tr("Mode Boucle continue", "Continuous Loop Mode"), 0.64, 0.90, 0.21)
@@ -1119,8 +1133,8 @@ function UI:BuildTitleBar(parent)
     self.loopBtn = loopBtn
 
     -- Language toggle pill (FR / EN)
-    local langBtn = CreateFlatButton(header, 34, 22, Core:GetLanguage())
-    langBtn:SetPoint("RIGHT", loopBtn, "LEFT", -5, 0)
+    local langBtn = CreateFlatButton(header, 30, 22, Core:GetLanguage())
+    langBtn:SetPoint("RIGHT", loopBtn, "LEFT", -4, 0)
     langBtn:SetStyle(COLORS.bg, COLORS.accentFill, COLORS.border, COLORS.accent, COLORS.text)
     langBtn.onEnterTooltip = function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -1146,14 +1160,15 @@ function UI:BuildTabBar(parent)
     self.tabBar = bar
 
     local tabDefs = {
-        { id = "SNIPER",     label = "Sniper HV",  icon = "Interface\\Icons\\INV_Misc_Spyglass_02",  width = 136 },
-        { id = "DISENCHANT", label = "Désench.",   icon = "Interface\\Icons\\INV_Enchant_Disenchant", width = 156 },
-        { id = "SELLING",    label = "Ventes",     icon = "Interface\\Icons\\INV_Misc_Coin_01",       width = 166 },
-        { id = "DASHBOARD",  label = "Bilan",      icon = "Interface\\Icons\\INV_Misc_Book_09",       width = nil },
+        { id = "SNIPER",     label = "Sniper HV",  icon = "Interface\\Icons\\INV_Misc_Spyglass_02",       width = 116 },
+        { id = "DISENCHANT", label = "Désench.",   icon = "Interface\\Icons\\INV_Enchant_Disenchant",     width = 132 },
+        { id = "SELLING",    label = "Ventes",     icon = "Interface\\Icons\\INV_Misc_Coin_01",           width = 136 },
+        { id = "ANTIBAIT",   label = "Anti-Bait",  icon = "Interface\\Icons\\Ability_Hunter_SniperShot",  width = 112 },
+        { id = "DASHBOARD",  label = "Bilan",      icon = "Interface\\Icons\\INV_Misc_Book_09",           width = nil },
     }
 
     local padX = 10
-    local gap = 6
+    local gap = 5
     local btnH = TAB_BAR_HEIGHT - 8
     self.tabButtons = {}
 
@@ -1228,6 +1243,16 @@ function UI:UpdateTabLabels()
         end
     end
 
+    local abBtn = self.tabButtons["ANTIBAIT"]
+    if abBtn then
+        local abCount = (NS.AntiBait and NS.AntiBait.baits and #NS.AntiBait.baits) or 0
+        if abCount > 0 then
+            abBtn.label:SetText(string.format("Anti-Bait (|cffF59E0B%d|r)", abCount))
+        else
+            abBtn.label:SetText("Anti-Bait")
+        end
+    end
+
     local dashBtn = self.tabButtons["DASHBOARD"]
     if dashBtn then
         dashBtn.label:SetText(Tr("Bilan", "Dashboard"))
@@ -1274,7 +1299,7 @@ function UI:UpdateTabVisuals()
 end
 
 function UI:SelectTab(tabId)
-    if tabId ~= "SNIPER" and tabId ~= "DISENCHANT" and tabId ~= "SELLING" and tabId ~= "DASHBOARD" then
+    if tabId ~= "SNIPER" and tabId ~= "DISENCHANT" and tabId ~= "SELLING" and tabId ~= "ANTIBAIT" and tabId ~= "DASHBOARD" then
         tabId = "SNIPER"
     end
     self.activeTab = tabId
@@ -1282,6 +1307,7 @@ function UI:SelectTab(tabId)
     if self.sniperTabFrame then self.sniperTabFrame:Hide() end
     if self.deTabFrame then self.deTabFrame:Hide() end
     if self.sellTabFrame then self.sellTabFrame:Hide() end
+    if self.antiBaitTabFrame then self.antiBaitTabFrame:Hide() end
     if self.dashboardTabFrame then self.dashboardTabFrame:Hide() end
 
     if tabId == "SNIPER" then
@@ -1305,6 +1331,17 @@ function UI:SelectTab(tabId)
         self:UpdateDEFooter()
         self:UpdateDEStatus()
         self:RefreshDisenchantList()
+    elseif tabId == "ANTIBAIT" then
+        Scanner:ClearWheelBindings()
+        if Disenchant then Disenchant:ClearWheelBindings() end
+        if Selling then Selling:ClearWheelBindings() end
+        if self.antiBaitTabFrame then self.antiBaitTabFrame:Show() end
+        if NS.AntiBait and NS.AntiBait.ReevaluateCachedBaits then
+            NS.AntiBait:ReevaluateCachedBaits()
+        end
+        if self.RefreshAntiBait then
+            self:RefreshAntiBait()
+        end
     elseif tabId == "DASHBOARD" then
         Scanner:ClearWheelBindings()
         if Disenchant then Disenchant:ClearWheelBindings() end
@@ -1643,12 +1680,15 @@ function UI:OnAuctionHouseShow()
     self:UpdateSellControls()
     self:UpdateSellFooter()
     self:RefreshSellingList()
+    if self.RefreshAntiBait then
+        self:RefreshAntiBait()
+    end
 
     -- Auto-open SalvageSniper when opening the Auction House
     if Core.db and Core.db.settings and Core.db.settings.autoOpenOnAH ~= false and self.mainFrame then
         if not self.mainFrame:IsShown() then
             local targetTab
-            if self.activeTab == "SELLING" or self.activeTab == "DASHBOARD" then
+            if self.activeTab == "SELLING" or self.activeTab == "ANTIBAIT" or self.activeTab == "DASHBOARD" then
                 targetTab = self.activeTab
             else
                 targetTab = "SNIPER"
@@ -1671,6 +1711,9 @@ function UI:OnAuctionHouseClosed()
     self:UpdateSellControls()
     self:UpdateSellFooter()
     self:RefreshSellingList()
+    if self.RefreshAntiBait then
+        self:RefreshAntiBait()
+    end
 end
 
 function UI:Toggle()
@@ -1682,9 +1725,9 @@ function UI:Toggle()
     if self.mainFrame:IsShown() then
         self.mainFrame:Hide()
     else
-        -- Keep Ventes or Bilan tab if user was on it; otherwise Sniper HV at AH, Désenchantement away from AH
+        -- Keep Ventes, Anti-Bait or Bilan tab if user was on it; otherwise Sniper HV at AH, Désenchantement away from AH
         local targetTab
-        if self.activeTab == "SELLING" or self.activeTab == "DASHBOARD" then
+        if self.activeTab == "SELLING" or self.activeTab == "ANTIBAIT" or self.activeTab == "DASHBOARD" then
             targetTab = self.activeTab
         else
             targetTab = Core:IsAHOpen() and "SNIPER" or "DISENCHANT"

@@ -2099,6 +2099,9 @@ function Scanner:StartMaterialScan()
         return
     end
 
+    if NS.AntiBait and NS.AntiBait.isScanning then
+        NS.AntiBait:StopScan()
+    end
     self:StopAll()
     Data:PreloadMaterials()
 
@@ -2123,6 +2126,9 @@ function Scanner:StartSniper()
         Core:Print(Tr("|cffF59E0BAucune tranche d'ilvl activée. Cochez au moins une tranche dans la configuration.|r", "|cffF59E0BNo ilvl brackets enabled. Check at least one bracket in configuration.|r"))
         self:SetStatus(Tr("Aucune tranche sélectionnée", "No bracket selected"))
         return
+    end
+    if NS.AntiBait and NS.AntiBait.isScanning then
+        NS.AntiBait:StopScan()
     end
 
     local hasValidEV = false
@@ -2623,6 +2629,9 @@ function Scanner:BuyArcaneSalvager()
 
     -- 3. Commodity item -> start purchase flow (locks lowest unit price on server)
     if st.isCommodity == true and C_AuctionHouse.StartCommoditiesPurchase then
+        if NS.AntiBait and NS.AntiBait.activePurchase then
+            NS.AntiBait:CancelActivePurchase(true)
+        end
         st.state = "WAITING_PRICE"
         self.lastBidSentAt = now
         C_AuctionHouse.StartCommoditiesPurchase(Core.SALVAGER_ITEM_ID, 1)

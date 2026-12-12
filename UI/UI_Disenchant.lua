@@ -385,15 +385,16 @@ function UI:BuildDisenchantTab(parent)
     self.deSessionCountLabel = deCountLabel
 
     -- Discrete toggle: Infobulles EV DE (SalvageSniperDB.enableDETooltip)
+    -- Anchored dynamically to deCountLabel's left edge so it never overlaps at any UI scale.
     local deTTLblBtn = CreateFrame("Button", nil, header)
-    deTTLblBtn:SetSize(112, 18)
-    deTTLblBtn:SetPoint("RIGHT", -126, 0)
+    deTTLblBtn:SetSize(124, 18)
+    deTTLblBtn:SetPoint("RIGHT", deCountLabel, "LEFT", -14, 0)
     local deTTLbl = self:BindText(deTTLblBtn:CreateFontString(nil, "OVERLAY", FONT_SUB), "Infobulles EV DE", "DE EV Tooltips")
     deTTLbl:SetPoint("RIGHT", 0, 0)
     deTTLbl:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
 
     local deTTCheck = CreateMinimalCheckbox(header, 12)
-    deTTCheck:SetPoint("RIGHT", deTTLblBtn, "LEFT", -4, 0)
+    deTTCheck:SetPoint("RIGHT", deTTLbl, "LEFT", -5, 0)
     self.deTooltipCheck = deTTCheck
 
     local function ToggleDETooltipSetting()
@@ -834,7 +835,7 @@ function UI:UpdateDEFooter()
         ApplyDarkBackdrop(self.deWheelFooter, COLORS.accentFill, COLORS.accent)
         self.deWheelFooter.dot:SetColorTexture(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
         self.deWheelFooter.text:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
-        self.deWheelFooter.text:SetText(Tr("Molette DE active : ", "DE Wheel active: ") .. modText .. Tr(" pour désenchanter le 1er objet coché", " to disenchant top checked item"))
+        self.deWheelFooter.text:SetText(Tr("Molette DE active : ", "DE Wheel active: ") .. modText .. Tr(" -> désenchante le 1er objet", " -> disenchants top checked item"))
     elseif Disenchant and Disenchant:IsWheelModeEligible() and mod == "NONE" then
         ApplyDarkBackdrop(self.deWheelFooter, COLORS.amberFill, COLORS.amber)
         self.deWheelFooter.dot:SetColorTexture(COLORS.amber[1], COLORS.amber[2], COLORS.amber[3], 1)

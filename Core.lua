@@ -340,6 +340,15 @@ function Core:InitDB()
         and db.settings.dashboardChartMode ~= "EV_VS_REAL" then
         db.settings.dashboardChartMode = "CUMUL"
     end
+    if type(db.settings.antiBaitMinDiscount) ~= "number" or db.settings.antiBaitMinDiscount < 5 or db.settings.antiBaitMinDiscount > 60 then
+        db.settings.antiBaitMinDiscount = 15
+    end
+    if type(db.settings.antiBaitMaxBudgetGold) ~= "number" or db.settings.antiBaitMaxBudgetGold < 1 then
+        db.settings.antiBaitMaxBudgetGold = 50
+    end
+    if db.settings.antiBaitScope ~= "ALL" and db.settings.antiBaitScope ~= "ESS_SHARDS" and db.settings.antiBaitScope ~= "ESSENCES" then
+        db.settings.antiBaitScope = "ALL"
+    end
 
     -- Per-character SavedVariables (stats, DE session, active AH listings, profit ledger, Salvager timer)
     if type(SalvageSniperCharDB) ~= "table" then
@@ -2037,6 +2046,10 @@ function Core:HandleSlashCommand(input)
         if NS.UI then
             NS.UI:ShowTab("SELLING")
         end
+    elseif cmd == "antibait" or cmd == "bait" or cmd == "appat" then
+        if NS.UI then
+            NS.UI:ShowTab("ANTIBAIT")
+        end
     elseif cmd == "lang" or cmd == "langue" or cmd == "language" then
         if arg == "fr" or arg == "french" or arg == "frfr" then
             self:SetLanguage("FR", false)
@@ -2358,6 +2371,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if NS.Selling then
             NS.Selling:OnAuctionHouseClosed()
         end
+        if NS.AntiBait then
+            NS.AntiBait:OnAuctionHouseClosed()
+        end
         if NS.UI then
             NS.UI:OnAuctionHouseClosed()
         end
@@ -2395,6 +2411,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if NS.Selling and NS.Selling.OnCommoditySearchResultsUpdated then
             NS.Selling:OnCommoditySearchResultsUpdated(arg1)
         end
+        if NS.AntiBait and NS.AntiBait.OnCommoditySearchResultsUpdated then
+            NS.AntiBait:OnCommoditySearchResultsUpdated(arg1)
+        end
     elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
         if NS.Scanner then
             NS.Scanner:OnModernThrottleReady()
@@ -2411,17 +2430,29 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if NS.Scanner and NS.Scanner.OnCommodityPriceUpdated then
             NS.Scanner:OnCommodityPriceUpdated(arg1, arg2)
         end
+        if NS.AntiBait and NS.AntiBait.OnCommodityPriceUpdated then
+            NS.AntiBait:OnCommodityPriceUpdated(arg1, arg2)
+        end
     elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
         if NS.Scanner and NS.Scanner.OnCommodityPriceUnavailable then
             NS.Scanner:OnCommodityPriceUnavailable()
+        end
+        if NS.AntiBait and NS.AntiBait.OnCommodityPriceUnavailable then
+            NS.AntiBait:OnCommodityPriceUnavailable()
         end
     elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
         if NS.Scanner and NS.Scanner.OnCommodityPurchaseSucceeded then
             NS.Scanner:OnCommodityPurchaseSucceeded()
         end
+        if NS.AntiBait and NS.AntiBait.OnCommodityPurchaseSucceeded then
+            NS.AntiBait:OnCommodityPurchaseSucceeded()
+        end
     elseif event == "COMMODITY_PURCHASE_FAILED" then
         if NS.Scanner and NS.Scanner.OnCommodityPurchaseFailed then
             NS.Scanner:OnCommodityPurchaseFailed()
+        end
+        if NS.AntiBait and NS.AntiBait.OnCommodityPurchaseFailed then
+            NS.AntiBait:OnCommodityPurchaseFailed()
         end
     elseif event == "CHAT_MSG_SYSTEM" then
         if NS.Scanner then

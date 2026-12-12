@@ -900,9 +900,24 @@ function UI:CreateSellingRow(parent, idx)
 
     local postBtn = CreateFlatButton(row, 60, 22, "Poster")
     postBtn:SetPoint("LEFT", 537, 0)
-    postBtn:SetScript("OnClick", function()
-        if row.entry and Selling then
-            Selling:PostItem(row.entry, false)
+    postBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    postBtn:SetScript("OnClick", function(_, button)
+        if not row.entry then
+            return
+        end
+        local e = row.entry
+        if e.isSuspicious and not e.manualOverride and Core.useModernAH and NS.AntiBait and e.lowestBuyout and e.lowestBuyout > 0 then
+            if button == "RightButton" then
+                if NS.AntiBait:IsPurchasePendingForItem(e.itemID) then
+                    NS.AntiBait:CancelActivePurchase(false)
+                end
+            else
+                NS.AntiBait:SnipeBaitForMaterial(e.matKey, e.itemID)
+            end
+            return
+        end
+        if Selling then
+            Selling:PostItem(e, false)
         end
     end)
     postBtn.onEnterTooltip = function(self)
@@ -918,7 +933,11 @@ function UI:CreateSellingRow(parent, idx)
             if e.suspiciousDetail then
                 GameTooltip:AddLine(e.suspiciousDetail, 0.96, 0.72, 0.24, true)
             end
-            GameTooltip:AddLine(Tr("Cochez la case à gauche uniquement si vous confirmez vouloir vendre à ce prix.", "Check the box on the left only if you confirm selling at this price."), 0.75, 0.78, 0.82, true)
+            if Core.useModernAH and NS.AntiBait and e.lowestBuyout and e.lowestBuyout > 0 then
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddLine(Tr("|cffA3E635Clic gauche (Snipe) :|r vérifie et achète l'appât (2 clics sécurisés) puis débloque le vrai prix !", "|cffA3E635Left-click (Snipe):|r verifies & buys the bait (safe 2-click) then restores the real price!"), 0.85, 0.92, 0.85, true)
+            end
+            GameTooltip:AddLine(Tr("Ou cochez la case à gauche pour vendre malgré tout à ce prix.", "Or check the box on the left to sell at this price anyway."), 0.72, 0.76, 0.82, true)
         else
             GameTooltip:SetText(Tr("Mettre en vente (1 clic)", "Post auction (1 click)"), 0.64, 0.90, 0.21)
             GameTooltip:AddDoubleLine(Tr("Prix unitaire :", "Unit price:"), Data:FormatMoney(e.unitSellPrice), 0.8, 0.8, 0.8, 1, 1, 1)
@@ -1537,8 +1556,23 @@ function UI:RefreshSellingList()
                 row.postBtn.label:SetText(postLbl)
                 row.postBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
             elseif entry.isSuspicious and not entry.manualOverride then
-                row.postBtn.label:SetText(Tr("Bloqué", "Locked"))
-                row.postBtn:SetStyle(COLORS.amberFill, COLORS.amberFill, COLORS.amber, COLORS.amber, COLORS.amber)
+                local canSnipeBait = ahOpen and Core.useModernAH and NS.AntiBait and entry.lowestBuyout and entry.lowestBuyout > 0
+                if canSnipeBait then
+                    local isPend, pState = NS.AntiBait:IsPurchasePendingForItem(entry.itemID)
+                    if isPend and pState == "CONFIRM_COMMODITY" then
+                        row.postBtn.label:SetText(Tr("Conf.!", "Conf.!"))
+                        row.postBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+                    elseif isPend then
+                        row.postBtn.label:SetText("...")
+                        row.postBtn:SetStyle(COLORS.bg, COLORS.bg, COLORS.border, COLORS.border, COLORS.dim)
+                    else
+                        row.postBtn.label:SetText(Tr("Snipe", "Snipe"))
+                        row.postBtn:SetStyle(COLORS.amberFill, COLORS.accentHover, COLORS.amber, COLORS.accent, COLORS.amber)
+                    end
+                else
+                    row.postBtn.label:SetText(Tr("Bloqué", "Locked"))
+                    row.postBtn:SetStyle(COLORS.amberFill, COLORS.amberFill, COLORS.amber, COLORS.amber, COLORS.amber)
+                end
             else
                 row.postBtn.label:SetText(entry.pending and "..." or postLbl)
                 row.postBtn:SetStyle(COLORS.bg, COLORS.bg, COLORS.border, COLORS.border, COLORS.dim)

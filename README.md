@@ -1,6 +1,6 @@
 # SalvageSniper
 
-**SalvageSniper** is a World of Warcraft addon (built for **WoW Forever** and **Classic Era**) designed for profitable enchanting flips—combining a fast Auction House sniper with combined profit margin (`0%–80%`) and flat minimum-profit filters, *Arcane Salvager* Expected Value calculations (Bank Alt friendly), optional green Weapons & Jewelry sniping, safe scroll-wheel disenchanting with FIFO batch tracking, fast material reselling with **4-layer dynamic anti-bait protection**, a per-character **Profit & RNG Dashboard**, and an integrated Guide & Tips popup.
+**SalvageSniper** is a World of Warcraft addon (built for **WoW Forever** and **Classic Era**) designed for profitable enchanting flips—combining a fast Auction House sniper with combined profit margin (`0%–80%`) and flat minimum-profit filters, *Arcane Salvager* Expected Value calculations (Bank Alt friendly), optional green Weapons & Jewelry sniping, safe scroll-wheel disenchanting with FIFO batch tracking, fast material reselling with **4-layer dynamic anti-bait protection**, a dedicated **Anti-Bait Counter-Sniper** tab to snap up underpriced baits, a per-character **Profit & RNG Dashboard**, and an integrated Guide & Tips popup.
 
 Fully bilingual (**English / French**) with automatic client detection and instant in-game switching.
 
@@ -16,6 +16,7 @@ Fully bilingual (**English / French**) with automatic client detection and insta
   2. **Rolling reference price** (`≥ 15%` sudden drop detection with a bait-resistant baseline that won't get poisoned by repeated scans).
   3. **Essence conversion cross-check** (`≥ 15%` below `3× Lesser` or `Greater / 3`, guarded against inflated partner listings).
   4. **Live commodity depth wall check** (flags tiny 1–3 unit traps sitting `≥ 15%` below the real market wall behind them).
+- **Anti-Bait Counter-Sniper Tab** — Dedicated **Anti-Bait** tab that continuously scans the live AH order book of all 22 enchanting materials (`All 22`, `Essences + Shards 18`, or turbo `Essences 10` every ~3s), detects bait traps and mispriced stacks sitting `≥ 15%` (configurable) below the real market volume wall, alerts you by sound, and lets you safely snap them up in 2 clicks (`StartCommoditiesPurchase` → `ConfirmCommoditiesPurchase`) with a configurable max gold budget and automatic price-jump abort protection. Locked bait rows in the **Selling** tab also expose a direct **`Snipe`** shortcut to clear the bait and unlock normal posting immediately.
 - **Profit & RNG Dashboard (Per-Character)** — Dedicated **Dashboard** tab featuring an interactive gold profit graph (Cumulative Gold curve, Daily Profit bars, and Theoretical EV vs Real Loot comparison with aligned essence valuation), RNG luck meter, per-bracket profitability, and top looted materials across Session / 7d / 14d / 30d / All-Time windows—isolated per character so alts never mix stats.
 - **Dynamic Tooltips** — Hover over enchanting materials to see cached AH prices, over uncommon armor/weapons/jewelry (or rare items) to view live Disenchant EV and Sniper max buyout, or over the `EV (-5% AH)` column header for quick RNG & batch-size reminders.
 - **Built-in Guide & Tips Popup** — Click the **`?`** button in the title bar (or run `/ss guide`) to open a compact, bilingual reference covering EV/RNG variance, recommended batch sizes, and profit habits.
@@ -59,6 +60,7 @@ Displayed EV is a **statistical average** (Armor: 75% Dust / 20% Essence / 5% Sh
 | `/ss guide` (or `/ss tips`) | Toggle the built-in Guide & Tips popup (EV, RNG & batch sizes) |
 | `/ss de` | Open directly on the **Disenchant** tab |
 | `/ss sell` | Open directly on the **Selling** tab |
+| `/ss antibait` (or `/ss bait`) | Open directly on the **Anti-Bait** counter-sniper tab |
 | `/ss scan` / `/ss start` / `/ss stop` | Scan material prices, start, or stop the AH sniper |
 | `/ss margin <0-80>` | Set global Sniper target margin percentage |
 | `/ss weapons [on\|off]` | Toggle green Weapons & Jewelry sniping |
