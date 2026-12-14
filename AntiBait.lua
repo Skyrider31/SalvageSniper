@@ -607,10 +607,22 @@ function AntiBait:OnCommoditySearchResultsUpdated(eventItemID)
         return a.price < b.price
     end)
 
-    -- Keep marketPrices & material prices fresh so Selling tab also immediately sees live depth!
+    -- Evaluate live order book BEFORE recording price so we know whether tier 1 is a bait or a real market wall
+    local prevRecordedPrice = Core.db and Core.db.prices and Data:GetMaterialPrice(mat.key, Core.db.prices) or nil
+    local deal = self:EvaluateMaterialTiers(mat, tiers, totalQty)
+    local hasLiveWallTrap = false
+    if #tiers >= 2 and (tiers[1].qty or 0) <= 3 and (tiers[1].price or 0) > 0 and (tiers[2].price or 0) > 0 then
+        if tiers[1].price < math.floor(tiers[2].price * 0.85) then
+            hasLiveWallTrap = true
+        end
+    end
+    local isVerifiedRealWall = (deal == nil and not hasLiveWallTrap and #tiers >= 1 and minPrice ~= nil and minPrice > 0)
+
+    -- Keep marketPrices & material prices fresh; if the live order book proved there is NO bait trap,
+    -- update refPrice immediately so genuine market drops unlock in the Selling tab instead of looping!
     local now = time()
     if minPrice and minPrice > 0 then
-        Core:RecordMaterialPrice(mat.key, minPrice, now)
+        Core:RecordMaterialPrice(mat.key, minPrice, now, isVerifiedRealWall)
         if type(Core.db.marketPrices) ~= "table" then
             Core.db.marketPrices = {}
         end
@@ -623,15 +635,48 @@ function AntiBait:OnCommoditySearchResultsUpdated(eventItemID)
         }
     end
 
-    local deal = self:EvaluateMaterialTiers(mat, tiers, totalQty)
+    -- If user clicked Snipe from a locked Selling row and a small <=3 unit bait trap exists (even below Anti-Bait min profit),
+    -- synthesize a direct clearing deal so they can still clear the trap in 2 clicks.
+    if not deal and self.pendingDirectSnipeID == itemID and hasLiveWallTrap then
+        local t1, t2 = tiers[1], tiers[2]
+        local itemName, itemLink, _, _, _, _, _, _, _, itemTexture = Data.GetItemInfo(mat.itemID)
+        if not itemTexture then
+            itemTexture = select(5, Data.GetItemInfoInstant(mat.itemID))
+        end
+        local resaleUnitNet = math.floor(((t2.price - 1) * Data.AH_TAX_MULTIPLIER) + 0.5)
+        local totalCost = t1.price * t1.qty
+        deal = {
+            itemID = mat.itemID,
+            matKey = mat.key,
+            itemName = itemName or mat.fallbackName,
+            itemLink = itemLink,
+            texture = itemTexture,
+            baitQty = t1.qty,
+            tier1Qty = t1.qty,
+            totalMarketQty = totalQty,
+            minUnitPrice = t1.price,
+            maxUnitPrice = t1.price,
+            avgUnitPrice = t1.price,
+            totalCost = totalCost,
+            wallPrice = t2.price,
+            resaleUnitNet = resaleUnitNet,
+            estNetProfit = math.max(0, (resaleUnitNet * t1.qty) - totalCost),
+            discountPct = ((t2.price - t1.price) / t2.price) * 100,
+            roiPct = (totalCost > 0) and (((resaleUnitNet * t1.qty) - totalCost) / totalCost) * 100 or 0,
+            isClassicTrap = true,
+            foundAt = now,
+            sig = string.format("%d:%d:%d", mat.itemID, t1.price, t1.qty),
+        }
+    end
+
     self:UpsertBait(itemID, deal)
 
-    -- Refresh Selling tab if user is viewing it (e.g. bait cleared or fresh tiers arrived)
+    -- Refresh Selling tab if user is viewing it (e.g. bait cleared or genuine market wall verified)
     if NS.Selling and NS.UI and NS.UI.activeTab == "SELLING" then
         NS.Selling:ScanBags()
     end
 
-    -- If user clicked "Snipe appât" directly from a locked Selling row and we needed fresh tiers first:
+    -- If user clicked "Snipe" directly from a locked Selling row and we needed fresh tiers first:
     if self.pendingDirectSnipeID == itemID then
         self.pendingDirectSnipeID = nil
         if deal then
@@ -643,8 +688,20 @@ function AntiBait:OnCommoditySearchResultsUpdated(eventItemID)
                 Data:FormatMoney(deal.minUnitPrice),
                 Data:FormatMoney(deal.wallPrice)
             ))
+        elseif isVerifiedRealWall and prevRecordedPrice and minPrice <= prevRecordedPrice then
+            local tier1Qty = (tiers[1] and tiers[1].qty) or totalQty or 0
+            Core:Print(TrF(
+                "|cffA3E635Aucun appât (vrai mur HV : %d u. à %s)|r — prix de référence mis à jour, prêt à poster !",
+                "|cffA3E635No bait found (real AH wall: %d u. at %s)|r — reference price updated, ready to post!",
+                tier1Qty,
+                Data:FormatMoney(minPrice)
+            ))
         else
-            Core:Print(Tr("|cffA3E635L'appât a déjà disparu — prix mis à jour !|r", "|cffA3E635Bait is already gone — price refreshed!|r"))
+            Core:Print(TrF(
+                "|cffA3E635L'appât a déjà disparu — prix mis à jour (%s) !|r",
+                "|cffA3E635Bait is already gone — price refreshed (%s)!|r",
+                minPrice and Data:FormatMoney(minPrice) or "?"
+            ))
         end
         if NS.UI and NS.UI.RefreshSellingList then
             NS.UI:RefreshSellingList()

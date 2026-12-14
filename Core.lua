@@ -780,7 +780,8 @@ end
 
 --- Records a freshly scanned material unit price while maintaining a bait-resistant
 --- rolling reference price (refPrice) so sudden -15%+ bait traps never poison the baseline.
-function Core:RecordMaterialPrice(matKey, rawPrice, nowTs)
+--- When `verifiedMarketWall` is true (live commodity order book confirmed no bait trap), `refPrice` adapts immediately.
+function Core:RecordMaterialPrice(matKey, rawPrice, nowTs, verifiedMarketWall)
     self:EnsureDB()
     local price = math.floor((tonumber(rawPrice) or 0) + 0.5)
     if not matKey or price <= 0 then
@@ -798,7 +799,11 @@ function Core:RecordMaterialPrice(matKey, rawPrice, nowTs)
     local refUpdatedAt = (prevRefTs and prevRefTs > 0) and prevRefTs or ts
 
     local isLikelyBait = false
-    if refPrice > 0 then
+    if verifiedMarketWall then
+        -- Live commodity order book verified no bait trap: accept the real market wall price immediately
+        refPrice = price
+        refUpdatedAt = ts
+    elseif refPrice > 0 then
         local ageSec = math.max(0, ts - refUpdatedAt)
         if price >= math.floor(refPrice * 0.85) then
             -- Normal market movement: smooth EMA update (or full reset if stale >= 6h)
