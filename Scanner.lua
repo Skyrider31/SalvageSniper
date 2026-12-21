@@ -785,10 +785,39 @@ function Scanner:StartModernMaterialScan()
                 end
             end
         end
+        -- Also include extra itemIDs registered by companion plugins (e.g. SalvageSniper_Gather)
+        self.modernExtraItemIDs = {}
+        if _G.SalvageSniperAPI and _G.SalvageSniperAPI.GetExtraScanItemIDs then
+            local extras = _G.SalvageSniperAPI:GetExtraScanItemIDs()
+            for _, extraID in ipairs(extras) do
+                if extraID and not seenIDs[extraID] then
+                    itemKeys[#itemKeys + 1] = C_AuctionHouse.MakeItemKey(extraID)
+                    seenIDs[extraID] = true
+                    self.modernExtraItemIDs[#self.modernExtraItemIDs + 1] = extraID
+                end
+            end
+        end
+
+        -- Chunk into safe batches of at most 35 keys so each SearchForItemKeys fits cleanly in 1 browse page (<50)
+        local MAX_KEYS_PER_BATCH = 35
+        self.modernMatBatches = {}
+        local batch = {}
+        for _, ik in ipairs(itemKeys) do
+            batch[#batch + 1] = ik
+            if #batch >= MAX_KEYS_PER_BATCH then
+                self.modernMatBatches[#self.modernMatBatches + 1] = batch
+                batch = {}
+            end
+        end
+        if #batch > 0 then
+            self.modernMatBatches[#self.modernMatBatches + 1] = batch
+        end
+        self.modernMatBatchIdx = 1
+
         self:SetStatus(TrF("MAJ Compos (%d items via C_AuctionHouse)...", "Scanning Mats (%d items via C_AuctionHouse)...", #itemKeys))
         self.pendingQuery = {
             kind = "MATS_BROWSE",
-            itemKeys = itemKeys,
+            itemKeys = self.modernMatBatches[1] or itemKeys,
         }
         self.nextQueryTime = GetTime()
     else
@@ -883,8 +912,20 @@ function Scanner:FinalizeModernMaterialScan()
     self.awaitingResponse = false
 
     local totalMats = #Data.MATERIALS
-    self:SetStatus(TrF("MAJ Compos terminée (%d/%d trouvés) — Prêt", "Mat scan complete (%d/%d found) — Ready", foundCount, totalMats), "OK", 1)
-    Core:Print(TrF("Prix des composants mis à jour (%d/%d disponibles à l'HV).", "Material prices updated (%d/%d available on AH).", foundCount, totalMats))
+    local extraTotal = (type(self.modernExtraItemIDs) == "table") and #self.modernExtraItemIDs or 0
+    local extraFound = 0
+    if extraTotal > 0 then
+        for _, eid in ipairs(self.modernExtraItemIDs) do
+            if self.modernMatFound[eid] and self.modernMatFound[eid] > 0 then
+                extraFound = extraFound + 1
+            end
+        end
+    end
+    local extraSuffix = (extraTotal > 0)
+        and TrF(" + %d/%d récolte", " + %d/%d gather", extraFound, extraTotal)
+        or ""
+    self:SetStatus(TrF("MAJ Compos terminée (%d/%d trouvés%s) — Prêt", "Mat scan complete (%d/%d found%s) — Ready", foundCount, totalMats, extraSuffix), "OK", 1)
+    Core:Print(TrF("Prix des composants mis à jour (%d/%d disponibles à l'HV%s).", "Material prices updated (%d/%d available on AH%s).", foundCount, totalMats, extraSuffix))
 
     if NS.UI and NS.UI.UpdateBuySalvagerButton then
         NS.UI:UpdateBuySalvagerButton()
@@ -905,6 +946,9 @@ function Scanner:FinalizeModernMaterialScan()
     if NS.Selling then
         NS.Selling:ScanBags()
         NS.Selling:RefreshOwnedMarketStatus()
+    end
+    if _G.SalvageSniperAPI and _G.SalvageSniperAPI.FirePricesUpdated then
+        _G.SalvageSniperAPI:FirePricesUpdated()
     end
     self:NotifyStateChanged()
 end
@@ -1199,7 +1243,19 @@ function Scanner:OnModernBrowseResultsUpdated(isAdded, addedResults)
             self.pendingQuery = { kind = "MATS_MORE" }
             self.nextQueryTime = 0
             self:ScheduleImmediateModernDispatch()
+        elseif self.modernMatBatches and (self.modernMatBatchIdx or 1) < #self.modernMatBatches then
+            self.modernMatBatchIdx = (self.modernMatBatchIdx or 1) + 1
+            local nextBatch = self.modernMatBatches[self.modernMatBatchIdx]
+            self.progress = math.min(0.95, (self.modernMatBatchIdx - 1) / math.max(1, #self.modernMatBatches))
+            self.pendingQuery = {
+                kind = "MATS_BROWSE",
+                itemKeys = nextBatch,
+            }
+            self.nextQueryTime = GetTime() + 0.15
+            self:ScheduleImmediateModernDispatch()
         else
+            self.modernMatBatches = nil
+            self.modernMatBatchIdx = 0
             self:FinalizeModernMaterialScan()
         end
         return

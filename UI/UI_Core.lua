@@ -1411,6 +1411,9 @@ function UI:UpdateSalvagerTimer()
     end
     self:UpdateSalvagerHUD()
     self:UpdateMinimapBadge()
+    if self.activeTab == "DISENCHANT" and self.mainFrame and self.mainFrame:IsShown() and self.UpdateDEQueueTime then
+        self:UpdateDEQueueTime()
+    end
 end
 
 function UI:UpdateBuySalvagerButton()
@@ -1580,6 +1583,15 @@ function UI:UpdateControls()
             self.autoScanBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
         else
             self.autoScanBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
+        end
+    end
+
+    -- Auto-Open window on AH open pill
+    if self.autoOpenBtn then
+        if Core.db.settings.autoOpenOnAH ~= false then
+            self.autoOpenBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+        else
+            self.autoOpenBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
         end
     end
 

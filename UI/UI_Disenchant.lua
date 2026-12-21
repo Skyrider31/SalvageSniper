@@ -849,6 +849,70 @@ function UI:UpdateDEFooter()
     end
 end
 
+local DE_CAST_SECONDS = 3 -- Back-to-back scroll-wheel Disenchant cast duration
+
+local function FormatDEQueueETA(sec)
+    sec = math.max(0, math.floor((tonumber(sec) or 0) + 0.5))
+    local h = math.floor(sec / 3600)
+    local m = math.floor((sec % 3600) / 60)
+    local s = sec % 60
+    if h > 0 then
+        return string.format("~%dh%02d", h, m)
+    end
+    return string.format("~%d:%02d", m, s)
+end
+
+function UI:UpdateDEQueueTime()
+    if not self.isInitialized or not Disenchant then
+        return
+    end
+    local total = #Disenchant.items
+    local selCount, totalEV = Disenchant:GetSelectionSummary()
+    local rem = Core:GetSalvagerRemaining()
+
+    local function BuildETATag(count)
+        if not count or count <= 0 then
+            return ""
+        end
+        local estSec = count * DE_CAST_SECONDS
+        local etaStr = FormatDEQueueETA(estSec)
+        if rem and rem > 0 then
+            if estSec > rem then
+                return " |cffF59E0B" .. etaStr .. " (> Salv.)|r"
+            else
+                return " |cffA3E635" .. etaStr .. "|r"
+            end
+        end
+        return " |cff9CA3AF" .. etaStr .. "|r"
+    end
+
+    if self.deSummaryText then
+        local etaPart = (selCount > 0) and ("  | " .. BuildETATag(selCount):gsub("^%s+", "")) or ""
+        if NS.Locale:IsFR() then
+            self.deSummaryText:SetText(string.format(
+                "%d sélectionné%s  |  EV totale : %s%s",
+                selCount,
+                selCount > 1 and "s" or "",
+                Data:FormatMoney(totalEV),
+                etaPart
+            ))
+        else
+            self.deSummaryText:SetText(string.format(
+                "%d selected  |  Total EV: %s%s",
+                selCount,
+                Data:FormatMoney(totalEV),
+                etaPart
+            ))
+        end
+    end
+
+    if self.deListTitle then
+        local listCount = (selCount > 0) and selCount or total
+        local etaSuffix = (listCount > 0) and (" ·" .. BuildETATag(listCount)) or ""
+        self.deListTitle:SetText(TrF("Objets dans les sacs (%d)", "Items in bags (%d)", total) .. etaSuffix)
+    end
+end
+
 function UI:RefreshDisenchantList()
     if not self.isInitialized or not Disenchant then
         return
@@ -862,20 +926,8 @@ function UI:RefreshDisenchantList()
         self.deScrollOffset = maxOffset
     end
 
-    -- Update summary & headers
-    local selCount, totalEV = Disenchant:GetSelectionSummary()
-    if self.deSummaryText then
-        self.deSummaryText:SetText(TrF(
-            "%d sélectionné%s  |  EV totale : %s",
-            "%d selected  |  Total EV: %s",
-            selCount,
-            NS.Locale:IsFR() and (selCount > 1 and "s" or "") or Data:FormatMoney(totalEV),
-            NS.Locale:IsFR() and Data:FormatMoney(totalEV) or ""
-        ))
-    end
-    if self.deListTitle then
-        self.deListTitle:SetText(TrF("Objets dans les sacs (%d)", "Items in bags (%d)", total))
-    end
+    -- Update summary, estimated DE queue time & headers
+    self:UpdateDEQueueTime()
     self:UpdateDEStatus()
     self:UpdateDESessionCard()
 

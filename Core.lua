@@ -1543,6 +1543,12 @@ function Core:ResetStats(includeAllTime)
         byBracket = {},
         recent = {},
     }
+    self.sessionSales = {
+        count = 0,
+        units = 0,
+        net = 0,
+        byMat = {},
+    }
     if includeAllTime then
         cdb.stats = {
             count = 0,
@@ -1655,7 +1661,12 @@ function Core:GetOrCreateDayHistory(ts)
             deNpcValue = 0,
             deLootNet = 0,
             loot = {},
+            lootVal = {},
             byBracket = {},
+            salesCount = 0,
+            salesUnits = 0,
+            salesNet = 0,
+            salesByMat = {},
         }
         h.days[key] = day
     else
@@ -1669,8 +1680,13 @@ function Core:GetOrCreateDayHistory(ts)
         day.deExpectedEV = day.deExpectedEV or 0
         day.deNpcValue = day.deNpcValue or 0
         day.deLootNet = day.deLootNet or 0
+        day.salesCount = day.salesCount or 0
+        day.salesUnits = day.salesUnits or 0
+        day.salesNet = day.salesNet or 0
         if type(day.loot) ~= "table" then day.loot = {} end
+        if type(day.lootVal) ~= "table" then day.lootVal = {} end
         if type(day.byBracket) ~= "table" then day.byBracket = {} end
+        if type(day.salesByMat) ~= "table" then day.salesByMat = {} end
     end
     return day
 end
@@ -1822,7 +1838,7 @@ function Core:RecordHistoryDECast(evCopper, npcCopper)
     self:PruneOldHistory()
 end
 
-function Core:RecordHistoryDELoot(gainedDeltas, totalGainedNet)
+function Core:RecordHistoryDELoot(gainedDeltas, totalGainedNet, gainedNetByMat)
     if type(gainedDeltas) ~= "table" then
         return
     end
@@ -1830,6 +1846,16 @@ function Core:RecordHistoryDELoot(gainedDeltas, totalGainedNet)
     for matKey, qty in pairs(gainedDeltas) do
         if qty and qty > 0 then
             day.loot[matKey] = (day.loot[matKey] or 0) + qty
+            local matNet = (type(gainedNetByMat) == "table" and gainedNetByMat[matKey]) or nil
+            if not matNet then
+                local unitP = Data:GetEffectiveMaterialPrice(matKey, self.db and self.db.prices)
+                    or Data:GetMaterialPrice(matKey, self.db and self.db.prices)
+                    or 0
+                matNet = math.floor((unitP * qty * Data.AH_TAX_MULTIPLIER) + 0.5)
+            end
+            if matNet and matNet > 0 then
+                day.lootVal[matKey] = (day.lootVal[matKey] or 0) + matNet
+            end
         end
     end
     local net = totalGainedNet or 0
@@ -1854,6 +1880,210 @@ function Core:RecordHistoryDELoot(gainedDeltas, totalGainedNet)
     end
 end
 
+-- ============================================================================
+-- Real AH Sales Tracking via Mailbox Invoices (22 Enchanting Materials)
+-- ============================================================================
+Core.inboxSaleCache = {}
+Core.sessionSales = {
+    count = 0,
+    units = 0,
+    net = 0,
+    byMat = {},
+}
+
+local function CleanItemNameForMatch(raw)
+    if type(raw) ~= "string" or raw == "" then
+        return nil
+    end
+    local s = raw:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    s = s:gsub("^%[", ""):gsub("%]$", "")
+    -- Strip trailing stack suffix like " (20)" or " (x20)" or " x20"
+    s = s:gsub("%s*%([xX×]?%d+%)$", "")
+    s = s:gsub("%s+[xX×]%d+$", "")
+    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    if s == "" then
+        return nil
+    end
+    return s:lower()
+end
+
+--- Matches an AH mailbox invoice item name (FR/EN localized) against the 22 tracked enchanting materials.
+function Core:MatchMaterialByName(rawName)
+    local target = CleanItemNameForMatch(rawName)
+    if not target then
+        return nil
+    end
+    for _, mat in ipairs(Data.MATERIALS) do
+        local localized = Data.GetItemInfo(mat.itemID)
+        if not localized and C_Item and C_Item.GetItemNameByID then
+            localized = C_Item.GetItemNameByID(mat.itemID)
+        end
+        if localized and CleanItemNameForMatch(localized) == target then
+            return mat.key
+        end
+        if mat.fallbackName and CleanItemNameForMatch(mat.fallbackName) == target then
+            return mat.key
+        end
+        local disp = Data:GetMaterialDisplayName(mat.key)
+        if disp and CleanItemNameForMatch(disp) == target then
+            return mat.key
+        end
+    end
+    return nil
+end
+
+function Core:ExtractMailboxSaleEntry(mailIndex)
+    if not mailIndex or not GetInboxHeaderInfo or not GetInboxInvoiceInfo then
+        return nil
+    end
+    local _, _, _, subject, money = GetInboxHeaderInfo(mailIndex)
+    if not money or money <= 0 then
+        return nil
+    end
+    local invoiceType, itemName, _, bid, buyout, deposit, consignment, _, _, _, count = GetInboxInvoiceInfo(mailIndex)
+    if invoiceType ~= "seller" then
+        return nil
+    end
+
+    local matKey = self:MatchMaterialByName(itemName)
+    if not matKey and type(subject) == "string" then
+        local afterColon = subject:match(":%s*(.+)$")
+        if afterColon then
+            matKey = self:MatchMaterialByName(afterColon)
+        end
+    end
+    if not matKey then
+        return nil
+    end
+
+    local qty = (type(count) == "number" and count > 0) and count or nil
+    if not qty and type(subject) == "string" then
+        local parsed = subject:match("%([xX×]?(%d+)%)%s*$")
+        if parsed then
+            qty = tonumber(parsed)
+        end
+    end
+    if not qty and type(itemName) == "string" then
+        local parsed = itemName:match("%([xX×]?(%d+)%)%s*$")
+        if parsed then
+            qty = tonumber(parsed)
+        end
+    end
+    qty = (qty and qty > 0) and math.floor(qty + 0.5) or 1
+
+    -- Exclude refunded deposit so net matches actual AH revenue (-5% cut) 1:1
+    local net
+    if type(buyout) == "number" and buyout > 0 then
+        net = math.max(0, math.floor((buyout - (consignment or 0)) + 0.5))
+    elseif type(bid) == "number" and bid > 0 then
+        net = math.max(0, math.floor((bid - (consignment or 0)) + 0.5))
+    else
+        net = math.max(0, math.floor((money - (deposit or 0)) + 0.5))
+    end
+    if net <= 0 then
+        return nil
+    end
+
+    return {
+        matKey = matKey,
+        qty = qty,
+        net = net,
+        money = money,
+        collected = false,
+    }
+end
+
+function Core:ScanInboxSales()
+    local cache = {}
+    if GetInboxNumItems then
+        local numItems = GetInboxNumItems() or 0
+        for i = 1, numItems do
+            local entry = self:ExtractMailboxSaleEntry(i)
+            if entry then
+                cache[i] = entry
+            end
+        end
+    end
+    self.inboxSaleCache = cache
+end
+
+function Core:ClearInboxSaleCache()
+    self.inboxSaleCache = {}
+end
+
+function Core:RecordRealMaterialSale(matKey, qty, netCopper)
+    if not matKey or not qty or qty <= 0 or not netCopper or netCopper <= 0 then
+        return
+    end
+    local day = self:GetOrCreateDayHistory(time())
+    day.salesCount = (day.salesCount or 0) + 1
+    day.salesUnits = (day.salesUnits or 0) + qty
+    day.salesNet = (day.salesNet or 0) + netCopper
+    local sm = day.salesByMat[matKey]
+    if type(sm) ~= "table" then
+        sm = { qty = 0, net = 0 }
+        day.salesByMat[matKey] = sm
+    end
+    sm.qty = (sm.qty or 0) + qty
+    sm.net = (sm.net or 0) + netCopper
+
+    local ss = self.sessionSales
+    if type(ss) ~= "table" then
+        ss = { count = 0, units = 0, net = 0, byMat = {} }
+        self.sessionSales = ss
+    end
+    ss.count = (ss.count or 0) + 1
+    ss.units = (ss.units or 0) + qty
+    ss.net = (ss.net or 0) + netCopper
+    local ssm = ss.byMat[matKey]
+    if type(ssm) ~= "table" then
+        ssm = { qty = 0, net = 0 }
+        ss.byMat[matKey] = ssm
+    end
+    ssm.qty = (ssm.qty or 0) + qty
+    ssm.net = (ssm.net or 0) + netCopper
+
+    self:PruneOldHistory()
+    self:Debug(string.format("Vente réelle encaissée : %dx %s -> %s nets", qty, matKey, Data:FormatMoneyPlain(netCopper)))
+
+    if NS.UI and NS.UI.RefreshDashboard and NS.UI.activeTab == "DASHBOARD" then
+        NS.UI:RefreshDashboard()
+    end
+end
+
+function Core:OnMailMoneyTaken(mailIndex)
+    if not mailIndex then
+        return
+    end
+    local entry = self.inboxSaleCache and self.inboxSaleCache[mailIndex]
+    if not entry then
+        entry = self:ExtractMailboxSaleEntry(mailIndex)
+        if entry then
+            self.inboxSaleCache[mailIndex] = entry
+        end
+    end
+    if not entry or entry.collected or not entry.matKey or (entry.net or 0) <= 0 then
+        return
+    end
+    -- Mark collected immediately before recording so AutoLootMailItem + TakeInboxMoney or rapid clicks never double-count
+    entry.collected = true
+    self:RecordRealMaterialSale(entry.matKey, entry.qty, entry.net)
+end
+
+if hooksecurefunc then
+    if TakeInboxMoney then
+        hooksecurefunc("TakeInboxMoney", function(mailIndex)
+            Core:OnMailMoneyTaken(mailIndex)
+        end)
+    end
+    if AutoLootMailItem then
+        hooksecurefunc("AutoLootMailItem", function(mailIndex)
+            Core:OnMailMoneyTaken(mailIndex)
+        end)
+    end
+end
+
 --- Builds an aggregated snapshot + chronological series for the Dashboard tab.
 --- @param period string "SESSION" | "7D" | "14D" | "30D" | "ALL"
 function Core:GetHistorySummary(period)
@@ -1870,6 +2100,12 @@ function Core:GetHistorySummary(period)
         deExpectedEV = 0,
         deNpcValue = 0,
         deLootNet = 0,
+        salesCount = 0,
+        salesUnits = 0,
+        salesNet = 0,
+        realCashflow = 0,
+        timingDelta = nil,
+        timingPct = nil,
         methodProfit = 0,
         cashflowProfit = 0,
         roiPct = nil,
@@ -1883,12 +2119,14 @@ function Core:GetHistorySummary(period)
 
     local bracketMap = {}
     local matMap = {}
+    local lootValMap = {}
+    local salesMatMap = {}
 
     local function AccumulateDay(day)
         if not day then
             return
         end
-        local hasActivity = ((day.boughtCount or 0) > 0) or ((day.deCount or 0) > 0) or ((day.deLootNet or 0) > 0)
+        local hasActivity = ((day.boughtCount or 0) > 0) or ((day.deCount or 0) > 0) or ((day.deLootNet or 0) > 0) or ((day.salesNet or 0) > 0)
         if hasActivity then
             out.activeDays = out.activeDays + 1
         end
@@ -1900,6 +2138,9 @@ function Core:GetHistorySummary(period)
         out.deExpectedEV = out.deExpectedEV + (day.deExpectedEV or 0)
         out.deNpcValue = out.deNpcValue + (day.deNpcValue or 0)
         out.deLootNet = out.deLootNet + (day.deLootNet or 0)
+        out.salesCount = out.salesCount + (day.salesCount or 0)
+        out.salesUnits = out.salesUnits + (day.salesUnits or 0)
+        out.salesNet = out.salesNet + (day.salesNet or 0)
 
         if type(day.byBracket) == "table" then
             for bId, b in pairs(day.byBracket) do
@@ -1919,6 +2160,28 @@ function Core:GetHistorySummary(period)
             for matKey, qty in pairs(day.loot) do
                 if qty and qty > 0 then
                     matMap[matKey] = (matMap[matKey] or 0) + qty
+                end
+            end
+        end
+
+        if type(day.lootVal) == "table" then
+            for matKey, val in pairs(day.lootVal) do
+                if val and val > 0 then
+                    lootValMap[matKey] = (lootValMap[matKey] or 0) + val
+                end
+            end
+        end
+
+        if type(day.salesByMat) == "table" then
+            for matKey, sm in pairs(day.salesByMat) do
+                if type(sm) == "table" and (sm.qty or 0) > 0 and (sm.net or 0) > 0 then
+                    local agg = salesMatMap[matKey]
+                    if not agg then
+                        agg = { qty = 0, net = 0 }
+                        salesMatMap[matKey] = agg
+                    end
+                    agg.qty = agg.qty + (sm.qty or 0)
+                    agg.net = agg.net + (sm.net or 0)
                 end
             end
         end
@@ -1950,10 +2213,27 @@ function Core:GetHistorySummary(period)
                     local unitP = Data:GetEffectiveMaterialPrice(matKey, self.db.prices)
                         or Data:GetMaterialPrice(matKey, self.db.prices)
                         or 0
-                    lootNet = lootNet + math.floor((unitP * qty * Data.AH_TAX_MULTIPLIER) + 0.5)
+                    local matNet = math.floor((unitP * qty * Data.AH_TAX_MULTIPLIER) + 0.5)
+                    lootNet = lootNet + matNet
+                    lootValMap[matKey] = (today and type(today.lootVal) == "table" and today.lootVal[matKey]) or matNet
                 end
             end
             out.deLootNet = lootNet
+        end
+
+        -- Include real AH mailbox sales collected during this session
+        local ss = self.sessionSales
+        if type(ss) == "table" and (ss.net or 0) > 0 then
+            out.salesCount = ss.count or 0
+            out.salesUnits = ss.units or 0
+            out.salesNet = ss.net or 0
+            if type(ss.byMat) == "table" then
+                for matKey, sm in pairs(ss.byMat) do
+                    if type(sm) == "table" and (sm.qty or 0) > 0 and (sm.net or 0) > 0 then
+                        salesMatMap[matKey] = { qty = sm.qty, net = sm.net }
+                    end
+                end
+            end
         end
 
         if s and type(s.byBracket) == "table" and next(s.byBracket) ~= nil then
@@ -2051,6 +2331,8 @@ function Core:GetHistorySummary(period)
                         deExpectedEV = d.deExpectedEV or 0,
                         deLootNet = d.deLootNet or 0,
                         estProfit = d.estProfit or 0,
+                        salesNet = d.salesNet or 0,
+                        salesUnits = d.salesUnits or 0,
                     }
                 end
             end
@@ -2088,6 +2370,8 @@ function Core:GetHistorySummary(period)
                     deExpectedEV = d and (d.deExpectedEV or 0) or 0,
                     deLootNet = d and (d.deLootNet or 0) or 0,
                     estProfit = d and (d.estProfit or 0) or 0,
+                    salesNet = d and (d.salesNet or 0) or 0,
+                    salesUnits = d and (d.salesUnits or 0) or 0,
                 }
             end
         end
@@ -2098,6 +2382,7 @@ function Core:GetHistorySummary(period)
         out.deCount, out.deExpectedEV, out.deLootNet, out.deNpcValue
     )
     out.cashflowProfit = out.deLootNet - out.spent
+    out.realCashflow = out.salesNet - out.spent
     if out.spent > 0 then
         out.roiPct = (out.methodProfit / out.spent) * 100
     end
@@ -2127,8 +2412,26 @@ function Core:GetHistorySummary(period)
         return a.count > b.count
     end)
 
-    -- Build sorted top looted materials array valued at live AH prices
+    -- Build sorted top looted materials array + compute real-sale timing bonus vs DE-time valuation
     local totalMatNet = 0
+    local timingBaselineTotal = 0
+    local timingActualTotal = 0
+    for matKey, sm in pairs(salesMatMap) do
+        if sm.qty > 0 and sm.net > 0 then
+            local deQty = matMap[matKey] or 0
+            local deVal = lootValMap[matKey] or 0
+            if deQty > 0 and deVal > 0 then
+                local deUnitNet = deVal / deQty
+                timingBaselineTotal = timingBaselineTotal + math.floor((deUnitNet * sm.qty) + 0.5)
+                timingActualTotal = timingActualTotal + sm.net
+            end
+        end
+    end
+    if timingBaselineTotal > 0 and timingActualTotal > 0 then
+        out.timingDelta = timingActualTotal - timingBaselineTotal
+        out.timingPct = (out.timingDelta / timingBaselineTotal) * 100
+    end
+
     for matKey, qty in pairs(matMap) do
         local mat = Data.MATERIALS_BY_KEY[matKey]
         if mat and qty > 0 then
@@ -2138,6 +2441,20 @@ function Core:GetHistorySummary(period)
             local netVal = math.floor((unitP * qty * Data.AH_TAX_MULTIPLIER) + 0.5)
             totalMatNet = totalMatNet + netVal
             local tex = select(5, Data.GetItemInfoInstant(mat.itemID))
+            local sm = salesMatMap[matKey]
+            local soldQty = (sm and sm.qty) or 0
+            local soldNet = (sm and sm.net) or 0
+            local soldUnitNet = (soldQty > 0) and math.floor((soldNet / soldQty) + 0.5) or nil
+            local deVal = lootValMap[matKey] or 0
+            local deUnitNet = (deVal > 0 and qty > 0) and math.floor((deVal / qty) + 0.5) or nil
+            local matTimingDelta, matTimingPct = nil, nil
+            if soldQty > 0 and soldNet > 0 and deUnitNet and deUnitNet > 0 then
+                local expectedSold = math.floor(((deVal / qty) * soldQty) + 0.5)
+                if expectedSold > 0 then
+                    matTimingDelta = soldNet - expectedSold
+                    matTimingPct = (matTimingDelta / expectedSold) * 100
+                end
+            end
             out.topMats[#out.topMats + 1] = {
                 matKey = matKey,
                 itemID = mat.itemID,
@@ -2147,6 +2464,12 @@ function Core:GetHistorySummary(period)
                 unitPrice = unitP,
                 netValue = netVal,
                 sharePct = 0,
+                soldQty = soldQty,
+                soldNet = soldNet,
+                soldUnitNet = soldUnitNet,
+                deUnitNet = deUnitNet,
+                timingDelta = matTimingDelta,
+                timingPct = matTimingPct,
             }
         end
     end
@@ -2178,6 +2501,12 @@ function Core:ResetHistory(clearAllDays)
         profit = 0,
         byBracket = {},
         recent = {},
+    }
+    self.sessionSales = {
+        count = 0,
+        units = 0,
+        net = 0,
+        byMat = {},
     }
     cdb.deSession = {
         disenchanted = 0,
@@ -2417,6 +2746,9 @@ function Core:HandleSlashCommand(input)
         end
         local stateStr = self.db.settings.autoOpenOnAH and Tr("|cffA3E635ACTIVÉE|r", "|cffA3E635ENABLED|r") or Tr("|cffEF4444DÉSACTIVÉE|r", "|cffEF4444DISABLED|r")
         self:Print(Tr("Ouverture auto à l'HV : ", "Auto-open on AH open: ") .. stateStr)
+        if NS.UI then
+            NS.UI:UpdateControls()
+        end
     elseif cmd == "weapons" or cmd == "armes" then
         if arg == "on" then
             self.db.settings.snipeWeapons = true
@@ -2591,6 +2923,9 @@ SafeRegisterEvent(eventFrame, "MODIFIER_STATE_CHANGED")
 SafeRegisterUnitEvent(eventFrame, "UNIT_AURA", "player")
 SafeRegisterEvent(eventFrame, "PLAYER_MONEY")
 SafeRegisterEvent(eventFrame, "CHAT_MSG_SYSTEM")
+SafeRegisterEvent(eventFrame, "MAIL_SHOW")
+SafeRegisterEvent(eventFrame, "MAIL_INBOX_UPDATE")
+SafeRegisterEvent(eventFrame, "MAIL_CLOSED")
 
 -- Modern C_AuctionHouse events (WoW Forever / 12.x engine)
 if Core.useModernAH then
@@ -2662,6 +2997,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if NS.Selling then
             NS.Selling:OnAuctionHouseShow()
         end
+        if _G.SalvageSniperAPI and _G.SalvageSniperAPI.FireAHStateChanged then
+            _G.SalvageSniperAPI:FireAHStateChanged(true)
+        end
     elseif event == "AUCTION_HOUSE_CLOSED" then
         Core.isAHOpen = false
         if NS.Scanner then
@@ -2675,6 +3013,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         end
         if NS.UI then
             NS.UI:OnAuctionHouseClosed()
+        end
+        if _G.SalvageSniperAPI and _G.SalvageSniperAPI.FireAHStateChanged then
+            _G.SalvageSniperAPI:FireAHStateChanged(false)
         end
     elseif event == "AUCTION_OWNED_LIST_UPDATE" or event == "AUCTION_HOUSE_AUCTION_CREATED" or event == "OWNED_AUCTIONS_UPDATED" then
         if NS.Selling then
@@ -2805,6 +3146,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if NS.UI and NS.UI.isInitialized and NS.UI.activeTab == "SELLING" then
             NS.UI:RefreshSellingList()
         end
+    elseif event == "MAIL_SHOW" or event == "MAIL_INBOX_UPDATE" then
+        Core:ScanInboxSales()
+    elseif event == "MAIL_CLOSED" then
+        Core:ClearInboxSaleCache()
     elseif event == "LOOT_OPENED" then
         if NS.Disenchant then
             NS.Disenchant:OnLootOpened()
@@ -2832,3 +3177,148 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         end
     end
 end)
+
+-- ============================================================================
+-- Public Plugin Extension API (for companion mods like SalvageSniper_Gather)
+-- ============================================================================
+local API = {
+    version = 1,
+    extraScanSources = {},
+    priceCallbacks = {},
+    ahCallbacks = {},
+}
+_G.SalvageSniperAPI = API
+
+function API:RegisterExtraScanItemIDs(sourceKey, itemIDs)
+    if type(sourceKey) ~= "string" or sourceKey == "" then
+        return
+    end
+    Core:EnsureDB()
+    if type(Core.db.extraScanSources) ~= "table" then
+        Core.db.extraScanSources = {}
+    end
+    if type(itemIDs) ~= "table" then
+        self.extraScanSources[sourceKey] = nil
+        Core.db.extraScanSources[sourceKey] = nil
+        return
+    end
+    local clean = {}
+    local seen = {}
+    for _, id in ipairs(itemIDs) do
+        local num = tonumber(id)
+        if num and num > 0 and not seen[num] then
+            seen[num] = true
+            clean[#clean + 1] = num
+        end
+    end
+    self.extraScanSources[sourceKey] = clean
+    Core.db.extraScanSources[sourceKey] = clean
+end
+
+function API:GetExtraScanItemIDs()
+    Core:EnsureDB()
+    local out = {}
+    local seen = {}
+    local function CollectFrom(tbl)
+        if type(tbl) ~= "table" then
+            return
+        end
+        for _, list in pairs(tbl) do
+            if type(list) == "table" then
+                for _, id in ipairs(list) do
+                    local num = tonumber(id)
+                    if num and num > 0 and not seen[num] then
+                        seen[num] = true
+                        out[#out + 1] = num
+                    end
+                end
+            end
+        end
+    end
+    CollectFrom(self.extraScanSources)
+    CollectFrom(Core.db and Core.db.extraScanSources)
+    return out
+end
+
+function API:GetMarketPrice(itemID)
+    Core:EnsureDB()
+    local id = tonumber(itemID)
+    if not id then
+        return nil, 0, 0
+    end
+    local mp = Core.db and type(Core.db.marketPrices) == "table" and Core.db.marketPrices[id] or nil
+    if type(mp) == "table" and type(mp.price) == "number" and mp.price > 0 then
+        return mp.price, mp.updatedAt or 0, mp.totalQty or 0
+    end
+    local mat = Data.MATERIALS_BY_ID and Data.MATERIALS_BY_ID[id] or nil
+    if mat and Core.db and type(Core.db.prices) == "table" then
+        local pe = Core.db.prices[mat.key]
+        if type(pe) == "table" and type(pe.price) == "number" and pe.price > 0 then
+            return pe.price, pe.updatedAt or 0, 0
+        end
+    end
+    return nil, 0, 0
+end
+
+function API:GetLastMaterialsScan()
+    return (Core.db and Core.db.lastMaterialsScan) or 0
+end
+
+function API:IsAHOpen()
+    return Core:IsAHOpen()
+end
+
+function API:GetMaxBagIndex()
+    return Core:GetMaxBagIndex()
+end
+
+function API:GetLanguage()
+    return Core:GetLanguage()
+end
+
+function API:FormatMoney(copper, showSign, showCopper)
+    return Data:FormatMoney(copper, showSign, showCopper)
+end
+
+function API:FormatMoneyPlain(copper)
+    return Data:FormatMoneyPlain(copper)
+end
+
+function API:FormatTimestamp(ts)
+    return Data:FormatTimestamp(ts)
+end
+
+function API:TriggerMaterialScan()
+    if not Core:IsAHOpen() then
+        return false
+    end
+    if NS.Scanner and NS.Scanner.StartMaterialScan then
+        NS.Scanner:StartMaterialScan()
+        return true
+    end
+    return false
+end
+
+function API:RegisterOnPricesUpdated(sourceKey, fn)
+    if type(sourceKey) == "string" and type(fn) == "function" then
+        self.priceCallbacks[sourceKey] = fn
+    end
+end
+
+function API:FirePricesUpdated()
+    for _, fn in pairs(self.priceCallbacks) do
+        pcall(fn)
+    end
+end
+
+function API:RegisterOnAHStateChanged(sourceKey, fn)
+    if type(sourceKey) == "string" and type(fn) == "function" then
+        self.ahCallbacks[sourceKey] = fn
+    end
+end
+
+function API:FireAHStateChanged(isOpen)
+    for _, fn in pairs(self.ahCallbacks) do
+        pcall(fn, isOpen)
+    end
+end

@@ -787,6 +787,7 @@ function Disenchant:CollectDELootDelta()
     local s = self:EnsureSessionDB()
     local gainedAny = false
     local gainedDeltas = {}
+    local gainedNetByMat = {}
     local gainedNet = 0
     for matKey, d in pairs(deltas) do
         if d > 0 then
@@ -795,7 +796,9 @@ function Disenchant:CollectDELootDelta()
             local unitP = Data:GetEffectiveMaterialPrice(matKey, Core.db.prices)
                 or Data:GetMaterialPrice(matKey, Core.db.prices)
                 or 0
-            gainedNet = gainedNet + math.floor((unitP * d * Data.AH_TAX_MULTIPLIER) + 0.5)
+            local matNet = math.floor((unitP * d * Data.AH_TAX_MULTIPLIER) + 0.5)
+            gainedNetByMat[matKey] = matNet
+            gainedNet = gainedNet + matNet
             gainedAny = true
         end
     end
@@ -803,7 +806,7 @@ function Disenchant:CollectDELootDelta()
     if gainedAny then
         s.lastActivityAt = time()
         if Core.RecordHistoryDELoot then
-            Core:RecordHistoryDELoot(gainedDeltas, gainedNet)
+            Core:RecordHistoryDELoot(gainedDeltas, gainedNet, gainedNetByMat)
         end
         if NS.UI then
             NS.UI:UpdateDESessionCard()

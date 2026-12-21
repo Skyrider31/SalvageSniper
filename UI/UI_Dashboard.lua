@@ -856,6 +856,26 @@ function UI:BuildDashboardTab(parent)
                 GameTooltip:AddDoubleLine(Tr("Prix unitaire HV :", "AH unit price:"), Data:FormatMoney(m.unitPrice), 0.78, 0.81, 0.85, 1, 1, 1)
                 GameTooltip:AddDoubleLine(Tr("Valeur nette (-5% HV) :", "Net value (-5% AH):"), "|cffA3E635" .. Data:FormatMoney(m.netValue) .. "|r", 0.78, 0.81, 0.85, 1, 1, 1)
                 GameTooltip:AddDoubleLine(Tr("Part des gains DE :", "Share of DE loot:"), string.format("%.1f%%", m.sharePct or 0), 0.78, 0.81, 0.85, 0.64, 0.90, 0.21)
+                if (m.soldQty or 0) > 0 and (m.soldNet or 0) > 0 then
+                    GameTooltip:AddLine(" ")
+                    local unitTag = m.soldUnitNet and (" (" .. Data:FormatMoney(m.soldUnitNet) .. "/u.)") or ""
+                    GameTooltip:AddDoubleLine(
+                        Tr("Encaissé (Boîte) :", "Real sold (Mail):"),
+                        string.format("|cff60A5FAx%d -> %s|r%s", m.soldQty, Data:FormatMoney(m.soldNet), unitTag),
+                        0.78, 0.81, 0.85, 1, 1, 1
+                    )
+                    if m.deUnitNet and m.deUnitNet > 0 then
+                        GameTooltip:AddDoubleLine(Tr("Moy. nette au DE :", "Avg. net at DE:"), Data:FormatMoney(m.deUnitNet) .. "/u.", 0.65, 0.69, 0.74, 0.90, 0.92, 0.95)
+                    end
+                    if m.timingDelta ~= nil and m.timingPct ~= nil then
+                        local tc = (m.timingDelta >= 0) and "|cffA3E635" or "|cffF59E0B"
+                        GameTooltip:AddDoubleLine(
+                            Tr("Timing vente vs DE :", "Sale timing vs DE:"),
+                            string.format("%s%s (%+.1f%%)|r", tc, Data:FormatMoney(m.timingDelta, true), m.timingPct),
+                            0.65, 0.69, 0.74, 1, 1, 1
+                        )
+                    end
+                end
                 GameTooltip:AddLine(" ")
                 GameTooltip:AddLine(Tr("Cliquez pour voir la courbe de prix & meilleure heure.", "Click to inspect price history & best hour to sell."), 0.60, 0.65, 0.72, true)
                 GameTooltip:Show()
@@ -934,13 +954,20 @@ function UI:ShowDashboardPointTooltip(owner, pt)
         GameTooltip:AddDoubleLine(Tr("Cumul sur la période :", "Running total:"), Data:FormatMoney(pt.cumProfit, true), 0.78, 0.81, 0.85, 0.64, 0.90, 0.21)
     end
 
-    if (pt.boughtCount or 0) > 0 or (pt.deCount or 0) > 0 then
+    if (pt.boughtCount or 0) > 0 or (pt.deCount or 0) > 0 or (pt.salesNet or 0) > 0 then
         GameTooltip:AddLine(" ")
         if (pt.boughtCount or 0) > 0 then
             GameTooltip:AddDoubleLine(Tr("Achats Sniper :", "Sniper buys:"), string.format("%d (%s)", pt.boughtCount, Data:FormatMoney(pt.spent)), 0.65, 0.69, 0.74, 1, 1, 1)
         end
         if (pt.deCount or 0) > 0 then
             GameTooltip:AddDoubleLine(Tr("Objets désenchantés :", "Items disenchanted:"), tostring(pt.deCount), 0.65, 0.69, 0.74, 1, 1, 1)
+        end
+        if (pt.salesNet or 0) > 0 then
+            GameTooltip:AddDoubleLine(
+                Tr("Ventes encaissées (Boîte) :", "Real sales (Mail):"),
+                string.format("|cff60A5FA%s|r (%d u.)", Data:FormatMoney(pt.salesNet), pt.salesUnits or 0),
+                0.65, 0.69, 0.74, 1, 1, 1
+            )
         end
     end
     GameTooltip:Show()
@@ -1539,28 +1566,84 @@ function UI:RefreshDashboard()
             GameTooltip:AddDoubleLine(Tr("Ajustement RNG (Loot - EV) :", "RNG adjustment (Loot - EV):"), Data:FormatMoney(summary.luckDelta, true), 0.78, 0.81, 0.85, 1, 1, 1)
         end
         GameTooltip:AddDoubleLine(Tr("Profit Méthode total :", "Total Method Profit:"), "|cffA3E635" .. Data:FormatMoney(mp, true) .. "|r", 0.78, 0.81, 0.85, 1, 1, 1)
+        if summary.timingDelta ~= nil and summary.timingPct ~= nil then
+            local tc = (summary.timingDelta >= 0) and "|cffA3E635" or "|cffF59E0B"
+            GameTooltip:AddDoubleLine(
+                Tr("Timing vente réel (Boîte vs DE) :", "Real sale timing (Mail vs DE):"),
+                string.format("%s%s (%+.1f%%)|r", tc, Data:FormatMoney(summary.timingDelta, true), summary.timingPct),
+                0.78, 0.81, 0.85, 1, 1, 1
+            )
+            GameTooltip:AddDoubleLine(
+                Tr("Profit ajusté timing :", "Timing-adjusted profit:"),
+                Data:FormatMoney(mp + summary.timingDelta, true),
+                0.78, 0.81, 0.85, 1, 1, 1
+            )
+        end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine(Tr("Équivaut exactement à (Loot Net - Dépensé) une fois tous les achats désenchantés.", "Equals exactly (Net Loot - Spent) once all bought items are disenchanted."), 0.65, 0.69, 0.74, true)
         GameTooltip:Show()
     end
 
-    -- 2. KPI Card 2: Spent -> Net Loot
-    if summary.spent > 0 or summary.deLootNet > 0 then
+    -- 2. KPI Card 2: Spent -> Net Loot (+ Real Mailbox Sales)
+    if summary.spent > 0 or summary.deLootNet > 0 or (summary.salesNet or 0) > 0 then
         self.dashCardFlow.valueText:SetText(string.format("%s |cff6B7280->|r %s", FormatAxisMoney(summary.spent), FormatAxisMoney(summary.deLootNet)))
-        local cf = summary.cashflowProfit or 0
-        local cfColor = (cf >= 0) and "|cffA3E635" or "|cffF59E0B"
-        self.dashCardFlow.subText:SetText(TrF("Flux : %s%s|r", "Flow: %s%s|r", cfColor, Data:FormatMoney(cf, true)))
+        if (summary.salesNet or 0) > 0 then
+            if summary.timingPct ~= nil then
+                local tc = (summary.timingPct >= 0) and "|cffA3E635" or "|cffF59E0B"
+                self.dashCardFlow.subText:SetText(TrF(
+                    "Boîte : |cff60A5FA%s|r (%s%+.1f%%|r)",
+                    "Sold: |cff60A5FA%s|r (%s%+.1f%%|r)",
+                    FormatAxisMoney(summary.salesNet),
+                    tc,
+                    summary.timingPct
+                ))
+            else
+                self.dashCardFlow.subText:SetText(TrF(
+                    "Boîte : |cff60A5FA%s|r",
+                    "Sold: |cff60A5FA%s|r",
+                    FormatAxisMoney(summary.salesNet)
+                ))
+            end
+        else
+            local cf = summary.cashflowProfit or 0
+            local cfColor = (cf >= 0) and "|cffA3E635" or "|cffF59E0B"
+            self.dashCardFlow.subText:SetText(TrF("Flux : %s%s|r", "Flow: %s%s|r", cfColor, Data:FormatMoney(cf, true)))
+        end
     else
         self.dashCardFlow.valueText:SetText("|cff6B7280—|r")
         self.dashCardFlow.subText:SetText(Tr("Aucun flux", "No flow yet"))
     end
     self.dashCardFlow.onHoverTooltip = function(card)
         GameTooltip:SetOwner(card, "ANCHOR_TOP")
-        GameTooltip:AddLine(Tr("Flux Dépenses & Composants", "Spend & Loot Cashflow"), COLORS.accent[1], COLORS.accent[2], COLORS.accent[3])
+        GameTooltip:AddLine(Tr("Flux Dépenses, DE & Ventes Réelles", "Spend, DE & Real Sales Cashflow"), COLORS.accent[1], COLORS.accent[2], COLORS.accent[3])
         GameTooltip:AddDoubleLine(Tr("Dépensé au Sniper :", "Spent sniping:"), Data:FormatMoney(summary.spent), 0.78, 0.81, 0.85, 1, 1, 1)
         GameTooltip:AddDoubleLine(Tr("EV nette des achats :", "Bought net EV:"), Data:FormatMoney(summary.boughtEV), 0.78, 0.81, 0.85, 1, 1, 1)
         GameTooltip:AddDoubleLine(Tr("Valeur loot DE (-5% HV) :", "DE loot value (-5% AH):"), Data:FormatMoney(summary.deLootNet), 0.78, 0.81, 0.85, 0.64, 0.90, 0.21)
-        GameTooltip:AddDoubleLine(Tr("Flux réel (Loot - Dépensé) :", "Real cashflow (Loot - Spent):"), Data:FormatMoney(summary.cashflowProfit, true), 0.78, 0.81, 0.85, 1, 1, 1)
+        GameTooltip:AddDoubleLine(Tr("Flux DE (Loot - Dépensé) :", "DE cashflow (Loot - Spent):"), Data:FormatMoney(summary.cashflowProfit, true), 0.78, 0.81, 0.85, 1, 1, 1)
+        GameTooltip:AddLine(" ")
+        if (summary.salesNet or 0) > 0 then
+            GameTooltip:AddDoubleLine(
+                Tr("Ventes encaissées (Boîte) :", "Real sales collected (Mail):"),
+                string.format("|cff60A5FA%s|r (%d u. · %d)", Data:FormatMoney(summary.salesNet), summary.salesUnits or 0, summary.salesCount or 0),
+                0.78, 0.81, 0.85, 1, 1, 1
+            )
+            GameTooltip:AddDoubleLine(
+                Tr("Flux encaissé (Boîte - Dépensé) :", "Real cashflow (Mail - Spent):"),
+                Data:FormatMoney(summary.realCashflow or 0, true),
+                0.78, 0.81, 0.85, 1, 1, 1
+            )
+            if summary.timingDelta ~= nil and summary.timingPct ~= nil then
+                local tc = (summary.timingDelta >= 0) and "|cffA3E635" or "|cffF59E0B"
+                GameTooltip:AddDoubleLine(
+                    Tr("Timing vente (Boîte vs prix DE) :", "Sale timing (Mail vs DE price):"),
+                    string.format("%s%s (%+.1f%%)|r", tc, Data:FormatMoney(summary.timingDelta, true), summary.timingPct),
+                    0.78, 0.81, 0.85, 1, 1, 1
+                )
+            end
+            GameTooltip:AddLine(Tr("Le flux encaissé varie selon le stock encore en sacs ou en vente à l'HV.", "Real cashflow fluctuates while materials remain in bags or listed on AH."), 0.60, 0.65, 0.72, true)
+        else
+            GameTooltip:AddLine(Tr("Ouvrez votre boîte aux lettres pour encaisser vos ventes HV : l'or réel et le bonus de timing s'afficheront ici automatiquement.", "Collect your AH sales from the mailbox to automatically track real gold collected and your sale timing bonus."), 0.60, 0.65, 0.72, true)
+        end
         GameTooltip:Show()
     end
 

@@ -1,5 +1,8 @@
 package-as: SalvageSniper
 
+move-folders:
+  SalvageSniper/SalvageSniper_Gather: SalvageSniper_Gather
+
 ignore:
   - .gitignore
   - .pkgmeta

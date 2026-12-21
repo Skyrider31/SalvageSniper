@@ -42,7 +42,7 @@ function UI:BuildActionBar(parent)
     self.actionBar = bar
 
     -- Button: MAJ Compos
-    local scanBtn = CreateFlatButton(bar, 114, 28, Tr("MAJ Compos", "Scan Mats"))
+    local scanBtn = CreateFlatButton(bar, 98, 28, Tr("MAJ Compos", "Scan Mats"))
     scanBtn:SetPoint("TOPLEFT", 0, 0)
     scanBtn.onEnterTooltip = function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
@@ -61,8 +61,8 @@ function UI:BuildActionBar(parent)
 
     -- Timestamp badge (hoverable to inspect all material prices)
     local tsFrame = CreateFrame("Frame", nil, bar, BACKDROP_TEMPLATE)
-    tsFrame:SetSize(134, 28)
-    tsFrame:SetPoint("LEFT", scanBtn, "RIGHT", 6, 0)
+    tsFrame:SetSize(116, 28)
+    tsFrame:SetPoint("LEFT", scanBtn, "RIGHT", 4, 0)
     ApplyDarkBackdrop(tsFrame, COLORS.surfaceAlt, COLORS.border)
     tsFrame:EnableMouse(true)
 
@@ -103,8 +103,8 @@ function UI:BuildActionBar(parent)
     end)
 
     -- Toggle pill: Auto-Scan materials on AH open
-    local autoScanBtn = self:BindText(CreateFlatButton(bar, 76, 28, "Auto MAJ"), "Auto MAJ", "Auto Scan")
-    autoScanBtn:SetPoint("LEFT", tsFrame, "RIGHT", 6, 0)
+    local autoScanBtn = self:BindText(CreateFlatButton(bar, 70, 28, "Auto MAJ"), "Auto MAJ", "Auto Scan")
+    autoScanBtn:SetPoint("LEFT", tsFrame, "RIGHT", 4, 0)
     autoScanBtn.onEnterTooltip = function(self)
         local active = Core.db and Core.db.settings and Core.db.settings.autoScanMatsOnAH
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
@@ -121,9 +121,28 @@ function UI:BuildActionBar(parent)
     end)
     self.autoScanBtn = autoScanBtn
 
+    -- Toggle pill: Auto-Open SalvageSniper window when opening the AH
+    local autoOpenBtn = self:BindText(CreateFlatButton(bar, 68, 28, "Auto-Ouv."), "Auto-Ouv.", "Auto Open")
+    autoOpenBtn:SetPoint("LEFT", autoScanBtn, "RIGHT", 4, 0)
+    autoOpenBtn.onEnterTooltip = function(self)
+        local active = (Core.db and Core.db.settings and Core.db.settings.autoOpenOnAH ~= false)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+        GameTooltip:SetText(Tr("Ouverture auto à l'HV", "Auto-Open on AH"), 0.64, 0.90, 0.21)
+        GameTooltip:AddLine(Tr("Ouvre automatiquement la fenêtre SalvageSniper dès que vous ouvrez l'Hôtel des Ventes. Désactivez pour l'ouvrir uniquement au clic (bouton HV ou /ss).", "Automatically opens SalvageSniper whenever you open the Auction House. Disable to open it manually (AH button or /ss)."), 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(active and Tr("|cffA3E635Activé|r — Cliquez pour désactiver", "|cffA3E635Enabled|r — Click to disable") or Tr("|cff9CA3AFDésactivé|r — Cliquez pour activer", "|cff9CA3AFDisabled|r — Click to enable"), 0.85, 0.85, 0.85)
+        GameTooltip:Show()
+    end
+    autoOpenBtn:SetScript("OnClick", function()
+        Core:EnsureDB()
+        Core.db.settings.autoOpenOnAH = (Core.db.settings.autoOpenOnAH == false)
+        UI:UpdateControls()
+    end)
+    self.autoOpenBtn = autoOpenBtn
+
     -- Cycle pill: Arcane Salvager EV mode (ALWAYS / AUTO / OFF) — supports Bank Alt sniping
-    local salvagerModeBtn = CreateFlatButton(bar, 134, 28, Tr("Salv.: Toujours", "Salv: Always"))
-    salvagerModeBtn:SetPoint("LEFT", autoScanBtn, "RIGHT", 6, 0)
+    local salvagerModeBtn = CreateFlatButton(bar, 124, 28, Tr("Salv.: Toujours", "Salv: Always"))
+    salvagerModeBtn:SetPoint("LEFT", autoOpenBtn, "RIGHT", 4, 0)
     salvagerModeBtn.onEnterTooltip = function(self)
         local mode = Core:GetSalvagerEVMode()
         local enabled = Core:IsSalvagerEVEnabled()
@@ -149,7 +168,7 @@ function UI:BuildActionBar(parent)
     self.salvagerModeBtn = salvagerModeBtn
 
     -- Button: Start / Stop Sniper
-    local sniperBtn = CreateFlatButton(bar, 138, 28, "Start Sniper")
+    local sniperBtn = CreateFlatButton(bar, 124, 28, "Start Sniper")
     sniperBtn:SetPoint("TOPRIGHT", 0, 0)
     sniperBtn:SetScript("OnClick", function()
         Scanner:ToggleSniper()

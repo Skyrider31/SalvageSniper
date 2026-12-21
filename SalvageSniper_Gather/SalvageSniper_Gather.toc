@@ -1,0 +1,14 @@
+## Interface: 16001, 120001, 120000, 120005, 11509, 11508, 11507, 11506, 11505
+## Title: SalvageSniper |cffA3E635Gather|r
+## Notes: Module récolte (Herboristerie, Minage, Dépeçage) basé sur les scans HV de SalvageSniper
+## Notes-enUS: Gathering companion (Herbalism, Mining, Skinning) powered by SalvageSniper AH scans
+## IconTexture: Interface\AddOns\SalvageSniper\Media\Logo
+## Author: Robin
+## Version: @project-version@
+## Dependencies: SalvageSniper
+## SavedVariables: SalvageSniperGatherDB
+## SavedVariablesPerCharacter: SalvageSniperGatherCharDB
+
+Data.lua
+Core.lua
+UI.lua
