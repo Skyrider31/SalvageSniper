@@ -1616,12 +1616,19 @@ function UI:UpdateControls()
         end
     end
 
-    -- Include Green Weapons toggle pill
-    if self.snipeWeaponsBtn then
-        if Core.db.settings.snipeWeapons then
-            self.snipeWeaponsBtn:SetStyle(COLORS.amberFill, COLORS.accentHover, COLORS.amber, COLORS.accent, COLORS.amber)
-        else
-            self.snipeWeaponsBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
+    -- Snipe filter mode segmented buttons (ARMOR | WEAPONS | BOTH)
+    if self.snipeFilterButtons then
+        local mode = Core:GetSnipeFilterMode()
+        for id, btn in pairs(self.snipeFilterButtons) do
+            if id == mode then
+                if id == "WEAPONS" then
+                    btn:SetStyle(COLORS.amberFill, COLORS.amberFill, COLORS.amber, COLORS.amber, COLORS.amber)
+                else
+                    btn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+                end
+            else
+                btn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)
+            end
         end
     end
 

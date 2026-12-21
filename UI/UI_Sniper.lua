@@ -311,11 +311,11 @@ function UI:BuildConfigPanel(parent)
     ApplyDarkBackdrop(container, COLORS.surface, COLORS.border)
     self.configContainer = container
 
-    -- Collapsible Header Button (left side; stops before weapons toggle, min profit, and global margin widgets)
+    -- Collapsible Header Button (left side; stops before Armor/Weps/Both, min profit, and global margin widgets)
     local toggleHeader = CreateFrame("Button", nil, container)
     toggleHeader:SetHeight(24)
     toggleHeader:SetPoint("TOPLEFT", 0, 0)
-    toggleHeader:SetPoint("TOPRIGHT", -354, 0)
+    toggleHeader:SetPoint("TOPRIGHT", -424, 0)
 
     local chevron = toggleHeader:CreateFontString(nil, "OVERLAY", FONT_TEXT)
     chevron:SetPoint("LEFT", 8, 0)
@@ -348,7 +348,7 @@ function UI:BuildConfigPanel(parent)
     -- Minimum Flat Profit Filter (Silver, combined with Margin %): Min: [ 0 s ]
     -- 0 = disabled; click to type exact silver amount or scroll (+/-5s, Shift +/-1s)
     local minProfitWidget = CreateFrame("Frame", nil, container)
-    minProfitWidget:SetSize(96, 20)
+    minProfitWidget:SetSize(86, 20)
     minProfitWidget:SetPoint("RIGHT", marginWidget, "LEFT", -6, 0)
     minProfitWidget:EnableMouse(true)
     minProfitWidget:EnableMouseWheel(true)
@@ -483,26 +483,63 @@ function UI:BuildConfigPanel(parent)
     minProfitLabel:SetPoint("RIGHT", minValueBox, "LEFT", -4, 0)
     minProfitLabel:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
 
-    -- Toggle pill: Include disenchantable green weapons & jewelry (+ Armes/Bij. / + Wep/Jewel)
-    local snipeWeaponsBtn = self:BindText(CreateFlatButton(container, 88, 20, "+ Armes/Bij."), "+ Armes/Bij.", "+ Wep/Jewel")
-    snipeWeaponsBtn:SetPoint("RIGHT", minProfitWidget, "LEFT", -6, 0)
-    snipeWeaponsBtn.onEnterTooltip = function(self)
-        local active = Core.db and Core.db.settings and Core.db.settings.snipeWeapons
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(Tr("Inclure Armes & Bijoux verts (Sniper HV)", "Include Green Weapons & Jewelry (AH Sniper)"), 0.64, 0.90, 0.21)
-        GameTooltip:AddLine(Tr("Recherche aussi les armes vertes (EV 20% Poussière / 75% Essence / 5% Éclat) ainsi que les anneaux, colliers, bijoux, boucliers et main gauche (EV Armure 75/20/5).", "Also snipes green weapons (20% Dust / 75% Essence / 5% Shard EV) plus rings, necks, trinkets, shields & off-hands (75/20/5 Armor EV)."), 0.85, 0.88, 0.92, true)
-        GameTooltip:AddLine(Tr("Exclut automatiquement les objets non désenchantables (baguettes/armes/bijoux craft « Ne peut pas être désenchanté », cannes à pêche, armes de jet, outils, chemises, tabards, reliques).", "Automatically excludes non-disenchantable items (crafted wands/weapons/trinkets marked 'Cannot be disenchanted', fishing poles, thrown, tools, shirts, tabards, relics)."), 0.72, 0.76, 0.82, true)
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(active and Tr("|cffA3E635Activé|r — Cliquez pour désactiver", "|cffA3E635Enabled|r — Click to disable") or Tr("|cff9CA3AFDésactivé|r — Cliquez pour activer", "|cff9CA3AFDisabled|r — Click to enable"), 0.85, 0.85, 0.85)
-        GameTooltip:Show()
+    -- 3 distinct segmented filter buttons: Armures | Armes | Les 2 (Armor | Weps | Both)
+    self.snipeFilterButtons = {}
+    local filterDefs = {
+        {
+            id = "BOTH",
+            fr = "Les 2",
+            en = "Both",
+            width = 46,
+            tipTitleFr = "Armures + Armes (et Bijoux)",
+            tipTitleEn = "Armor + Weapons (and Jewelry)",
+            tipFr = "Snipe les armures, bijoux/boucliers (EV 75% Poussière) ET lance une passe dédiée pour les armes vertes (EV 75% Essence).",
+            tipEn = "Snipes armor, jewelry/shields (75% Dust EV) AND runs a dedicated pass for green weapons (75% Essence EV).",
+        },
+        {
+            id = "WEAPONS",
+            fr = "Armes",
+            en = "Weps",
+            width = 52,
+            tipTitleFr = "Armes vertes uniquement (75% Essence)",
+            tipTitleEn = "Green Weapons Only (75% Essence)",
+            tipFr = "Scan ultra-rapide ciblé uniquement sur les armes vertes désenchantables. Le tableau des tranches affiche directement l'EV Arme en ambre.",
+            tipEn = "Ultra-fast scan targeting disenchantable green weapons only. The bracket table displays Weapon EV directly in amber.",
+        },
+        {
+            id = "ARMOR",
+            fr = "Armures",
+            en = "Armor",
+            width = 58,
+            tipTitleFr = "Armures vertes uniquement (75% Poussière)",
+            tipTitleEn = "Green Armor Only (75% Dust)",
+            tipFr = "Snipe uniquement les pièces d'armure verte classiques (Tissu / Cuir / Mailles / Plaques).",
+            tipEn = "Snipes classic green armor slots only (Cloth / Leather / Mail / Plate).",
+        },
+    }
+    local prevFilterBtn = nil
+    for _, def in ipairs(filterDefs) do
+        local fBtn = self:BindText(CreateFlatButton(container, def.width, 20, def.fr), def.fr, def.en)
+        if not prevFilterBtn then
+            fBtn:SetPoint("RIGHT", minProfitWidget, "LEFT", -8, 0)
+        else
+            fBtn:SetPoint("RIGHT", prevFilterBtn, "LEFT", -2, 0)
+        end
+        fBtn.onEnterTooltip = function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(Tr(def.tipTitleFr, def.tipTitleEn), 0.64, 0.90, 0.21)
+            GameTooltip:AddLine(Tr(def.tipFr, def.tipEn), 0.85, 0.88, 0.92, true)
+            if def.id ~= "ARMOR" then
+                GameTooltip:AddLine(Tr("Exclut automatiquement les baguettes/outils craftés non désenchantables.", "Automatically excludes non-disenchantable crafted wands/tools."), 0.68, 0.72, 0.78, true)
+            end
+            GameTooltip:Show()
+        end
+        fBtn:SetScript("OnClick", function()
+            Core:SetSnipeFilterMode(def.id)
+        end)
+        self.snipeFilterButtons[def.id] = fBtn
+        prevFilterBtn = fBtn
     end
-    snipeWeaponsBtn:SetScript("OnClick", function()
-        Core:EnsureDB()
-        Core.db.settings.snipeWeapons = not Core.db.settings.snipeWeapons
-        UI:UpdateControls()
-        UI:RefreshConfigPanel()
-    end)
-    self.snipeWeaponsBtn = snipeWeaponsBtn
 
     local function GetMarginWheelOrClickStep()
         return (IsShiftKeyDown and IsShiftKeyDown()) and 1 or Data.GLOBAL_MARGIN_STEP
@@ -903,14 +940,22 @@ function UI:RefreshConfigPanel()
                 row.label:SetText(TrF("|cff6B7280ilvl %s (niv.%d-%d)|r", "|cff6B7280ilvl %s (lvl %d-%d)|r", bracket.label, bracket.minReqLevel, bracket.maxReqLevel))
             end
 
-            local ev, maxBuyout, _, isComplete = Core:GetBracketMetrics(bracket.id)
+            local filterMode = Core:GetSnipeFilterMode()
+            local showWeaponEV = (filterMode == "WEAPONS")
+            local ev, maxBuyout, _, isComplete = Core:GetBracketMetrics(bracket.id, showWeaponEV)
             local evStr = Data:FormatMoney(ev)
             if ev and not isComplete then
                 evStr = evStr .. " |cffF59E0B*|r"
             end
-            row.evText:SetText(evStr)
+            if showWeaponEV then
+                row.evText:SetText("|cffF59E0B" .. evStr .. "|r")
+            else
+                row.evText:SetText(evStr)
+            end
             if ev and maxBuyout == 0 and Core:GetMinProfitCopper() > 0 then
                 row.maxText:SetText("|cff6B7280— (< min)|r")
+            elseif showWeaponEV then
+                row.maxText:SetText("|cffF59E0B" .. Data:FormatMoney(maxBuyout) .. "|r")
             else
                 row.maxText:SetText(Data:FormatMoney(maxBuyout))
             end
@@ -1572,12 +1617,18 @@ function UI:CreateFeedRow(parent, idx)
             else
                 GameTooltip:AddLine(Tr("|cffA3E635SalvageSniper — Analyse DE|r", "|cffA3E635SalvageSniper — DE Analysis|r"))
             end
+            if NS.Tooltip and NS.Tooltip.AppendDEComponentLines then
+                NS.Tooltip:AppendDEComponentLines(GameTooltip, self.deal.bracketId, self.deal.isWeapon, false, self.deal.itemLevel)
+            end
+            local fmtCoins = (NS.Tooltip and NS.Tooltip.FormatCoins)
+                and function(c, s) return NS.Tooltip:FormatCoins(c, s) end
+                or function(c, s) return Data:FormatMoney(c, s) end
             GameTooltip:AddDoubleLine(Tr("Tranche ilvl :", "ilvl bracket:"), string.format("%d (%s)", self.deal.itemLevel, self.deal.bracketLabel), 0.75, 0.78, 0.82, 1, 1, 1)
-            GameTooltip:AddDoubleLine(Tr("EV nette (-5%) :", "Net EV (-5%):"), Data:FormatMoney(self.deal.ev), 0.75, 0.78, 0.82, 1, 1, 1)
-            GameTooltip:AddDoubleLine(Tr("Prix d'achat :", "Buyout price:"), Data:FormatMoney(self.deal.buyoutPrice), 0.75, 0.78, 0.82, 1, 1, 1)
+            GameTooltip:AddDoubleLine(Tr("EV nette (-5%) :", "Net EV (-5%):"), fmtCoins(self.deal.ev), 0.75, 0.78, 0.82, 1, 1, 1)
+            GameTooltip:AddDoubleLine(Tr("Prix d'achat :", "Buyout price:"), fmtCoins(self.deal.buyoutPrice), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine(
                 Tr("Profit estimé :", "Est. profit:"),
-                string.format("%s |cffA3E635(+%.0f%%)|r", Data:FormatMoney(self.deal.estimatedProfit, true), self.deal.discountPct),
+                string.format("%s |cffA3E635(+%.0f%%)|r", fmtCoins(self.deal.estimatedProfit, true), self.deal.discountPct),
                 0.64, 0.90, 0.21, 1, 1, 1
             )
             if self.deal.owner and self.deal.owner ~= "" then

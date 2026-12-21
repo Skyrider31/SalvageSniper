@@ -106,6 +106,9 @@ Selling.depthSentAt = 0
 Selling.depthCheckedAt = {}        -- [itemID] = time() of last depth check
 Selling.pendingUntil = {}          -- [itemID] = GetTime() + cooldown to prevent double-post on rapid scroll
 Selling.pendingCancelIDs = {}      -- [auctionID or legacyKey] = GetTime() + cooldown to prevent double-cancel
+Selling.recentlyCanceledIDs = {}   -- [auctionID] = GetTime() + 15 tombstone so stale client AH cache never resurrects canceled rows
+Selling.lastCancelAuctionID = nil
+Selling.pendingOwnedQueryAt = 0    -- Deferred retry timestamp when QueryOwnedAuctions hits AH throttle right after cancel
 Selling.arbitrageTips = {}         -- Array of actionable essence conversion tips for items in bags
 Selling.postBtn = nil              -- SalvageSniperPostBtn
 Selling.wheelOwner = nil           -- Dedicated owner frame for ClearOverrideBindings
@@ -1417,7 +1420,7 @@ function Selling:LoadOwnedSnapshot()
 end
 
 --- Requests fresh owned auctions from the AH server when AH is open.
-function Selling:QueryOwnedAuctions()
+function Selling:QueryOwnedAuctions(skipCacheFallback)
     if not Core:IsAHOpen() then
         self:LoadOwnedSnapshot()
         return false
@@ -1426,11 +1429,15 @@ function Selling:QueryOwnedAuctions()
     if Core.useModernAH and C_AuctionHouse and type(C_AuctionHouse.QueryOwnedAuctions) == "function" then
         local ready = (not C_AuctionHouse.IsThrottledMessageSystemReady) or C_AuctionHouse.IsThrottledMessageSystemReady()
         if ready then
+            self.pendingOwnedQueryAt = 0
             pcall(C_AuctionHouse.QueryOwnedAuctions, {})
             return true
         end
-        -- Even if throttled, parse whatever is already cached client-side
-        self:ParseOwnedAuctions()
+        -- Schedule an automatic retry as soon as AH throttle clears (critical right after CancelAuction!)
+        self.pendingOwnedQueryAt = GetTime() + 0.35
+        if not skipCacheFallback then
+            self:ParseOwnedAuctions()
+        end
         return false
     elseif GetOwnerAuctionItems then
         pcall(GetOwnerAuctionItems, 0)
@@ -1456,6 +1463,10 @@ function Selling:ParseOwnedAuctions()
     local function PushListing(auctionID, ownerIndex, itemID, itemLink, fallbackName, texture, qty, unitPrice, grossPrice, timeLeftSec, timeLeftBand, isSold)
         qty = qty or 1
         if qty <= 0 or not grossPrice or grossPrice <= 0 then
+            return
+        end
+        -- Never resurrect an auction that was just canceled while waiting for server OWNED_AUCTIONS_UPDATED
+        if auctionID and not isSold and self.recentlyCanceledIDs[auctionID] and self.recentlyCanceledIDs[auctionID] > nowGt then
             return
         end
         local netPrice = math.floor((grossPrice * Data.AH_TAX_MULTIPLIER) + 0.5)
@@ -1669,6 +1680,7 @@ function Selling:CancelOwnedAuction(listing, fromWheel)
 
         listing.pendingCancel = true
         self.pendingCancelIDs[listing.auctionID] = nowGt + 2.5
+        self.lastCancelAuctionID = listing.auctionID
         C_AuctionHouse.CancelAuction(listing.auctionID)
     elseif type(CancelAuction) == "function" and GetNumAuctionItems and GetAuctionItemInfo then
         -- Legacy Classic Era: verify ownerIndex still points to the same auction before cancelling
@@ -1735,11 +1747,16 @@ function Selling:CancelOwnedAuction(listing, fromWheel)
 end
 
 function Selling:OnAuctionCanceled(auctionID)
-    if auctionID then
-        self.pendingCancelIDs[auctionID] = nil
-        -- Remove optimistically for immediate visual feedback
+    local resolvedID = auctionID or self.lastCancelAuctionID
+    if self.lastCancelAuctionID and self.lastCancelAuctionID == resolvedID then
+        self.lastCancelAuctionID = nil
+    end
+    if resolvedID then
+        self.pendingCancelIDs[resolvedID] = nil
+        self.recentlyCanceledIDs[resolvedID] = GetTime() + 15.0
+        -- Remove immediately for instant visual feedback
         for i = #self.ownedListings, 1, -1 do
-            if self.ownedListings[i].auctionID == auctionID then
+            if self.ownedListings[i].auctionID == resolvedID then
                 table.remove(self.ownedListings, i)
                 break
             end
@@ -1749,7 +1766,8 @@ function Selling:OnAuctionCanceled(auctionID)
         self.pendingCancelIDs = {}
     end
     if Core:IsAHOpen() then
-        self:QueryOwnedAuctions()
+        -- Defer server owned-list refresh slightly so AH throttle is open and never reads stale cache
+        self.pendingOwnedQueryAt = GetTime() + 0.45
     end
     self:ScanBags()
 end
@@ -1767,6 +1785,9 @@ end
 function Selling:OnAuctionHouseClosed()
     self.pendingUntil = {}
     self.pendingCancelIDs = {}
+    self.recentlyCanceledIDs = {}
+    self.lastCancelAuctionID = nil
+    self.pendingOwnedQueryAt = 0
     self.depthQueue = {}
     self.depthInFlightItemID = nil
     self.depthSentAt = 0
@@ -1814,6 +1835,17 @@ local sellHoverAccum = 0
 local sellDepthAccum = 0
 
 sellHoverTicker:SetScript("OnUpdate", function(_, elapsed)
+    if Core.useModernAH and Selling.pendingOwnedQueryAt and Selling.pendingOwnedQueryAt > 0 and Core:IsAHOpen() then
+        if GetTime() >= Selling.pendingOwnedQueryAt then
+            if (not C_AuctionHouse.IsThrottledMessageSystemReady) or C_AuctionHouse.IsThrottledMessageSystemReady() then
+                Selling.pendingOwnedQueryAt = 0
+                pcall(C_AuctionHouse.QueryOwnedAuctions, {})
+            else
+                Selling.pendingOwnedQueryAt = GetTime() + 0.25
+            end
+        end
+    end
+
     if Core.useModernAH and (#Selling.depthQueue > 0 or Selling.depthInFlightItemID) then
         sellDepthAccum = sellDepthAccum + elapsed
         if sellDepthAccum >= 0.20 then

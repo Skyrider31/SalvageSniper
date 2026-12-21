@@ -593,17 +593,29 @@ function UI:CreateDisenchantRow(parent, idx)
                 GameTooltip:SetText(it.itemName or "Objet")
             end
             GameTooltip:AddLine(" ")
-            GameTooltip:AddLine("|cffA3E635SalvageSniper — Désenchantement|r")
-            GameTooltip:AddDoubleLine("Position sac :", string.format("Sac %d, Slot %d", it.bag, it.slot), 0.75, 0.78, 0.82, 1, 1, 1)
+            if it.isRare then
+                GameTooltip:AddLine(Tr("|cff60A5FASalvageSniper — Désenchantement Rare (100% Éclat)|r", "|cff60A5FASalvageSniper — Rare Disenchant (100% Shard)|r"))
+            elseif it.isWeapon then
+                GameTooltip:AddLine(Tr("|cffF59E0BSalvageSniper — Désenchantement Arme (75% Essence)|r", "|cffF59E0BSalvageSniper — Weapon Disenchant (75% Essence)|r"))
+            else
+                GameTooltip:AddLine(Tr("|cffA3E635SalvageSniper — Désenchantement|r", "|cffA3E635SalvageSniper — Disenchant|r"))
+            end
+            if NS.Tooltip and NS.Tooltip.AppendDEComponentLines then
+                NS.Tooltip:AppendDEComponentLines(GameTooltip, it.bracketId, it.isWeapon, it.isRare, it.itemLevel)
+            end
+            local fmtCoins = (NS.Tooltip and NS.Tooltip.FormatCoins)
+                and function(c, s) return NS.Tooltip:FormatCoins(c, s) end
+                or function(c, s) return Data:FormatMoney(c, s) end
+            GameTooltip:AddDoubleLine(Tr("Position sac :", "Bag slot:"), string.format("Sac %d, Slot %d", it.bag, it.slot), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine("Item Level :", string.format("%d%s", it.itemLevel, it.bracketLabel and (" (" .. it.bracketLabel .. ")") or ""), 0.75, 0.78, 0.82, 1, 1, 1)
-            GameTooltip:AddDoubleLine("Revente PNJ :", Data:FormatMoney(it.sellPrice), 0.75, 0.78, 0.82, 1, 1, 1)
-            GameTooltip:AddDoubleLine("EV Désenchantement (-5%) :", Data:FormatMoney(it.ev), 0.75, 0.78, 0.82, 1, 1, 1)
+            GameTooltip:AddDoubleLine(Tr("Revente PNJ :", "Vendor sell:"), fmtCoins(it.sellPrice), 0.75, 0.78, 0.82, 1, 1, 1)
+            GameTooltip:AddDoubleLine(Tr("EV Désenchantement (-5%) :", "Disenchant EV (-5%):"), fmtCoins(it.ev), 0.75, 0.78, 0.82, 1, 1, 1)
             if it.ev and it.ev > 0 then
                 local diff = it.ev - (it.sellPrice or 0)
                 if diff >= 0 then
-                    GameTooltip:AddDoubleLine("Verdict :", "|cffA3E635Rentable (DE " .. Data:FormatMoney(diff, true) .. " vs PNJ)|r", 0.75, 0.78, 0.82, 1, 1, 1)
+                    GameTooltip:AddDoubleLine(Tr("Verdict :", "Verdict:"), "|cffA3E635" .. Tr("Rentable (DE ", "Profitable (DE ") .. fmtCoins(diff, true) .. Tr(" vs PNJ)|r", " vs Vendor)|r"), 0.75, 0.78, 0.82, 1, 1, 1)
                 else
-                    GameTooltip:AddDoubleLine("Verdict :", "|cffF59E0BPNJ > DE (vendre au marchand : " .. Data:FormatMoney(-diff, true) .. ")|r", 0.96, 0.62, 0.04, 1, 1, 1)
+                    GameTooltip:AddDoubleLine(Tr("Verdict :", "Verdict:"), "|cffF59E0B" .. Tr("PNJ > DE (vendre au marchand : ", "Vendor > DE (sell to vendor: ") .. fmtCoins(-diff, true) .. ")|r", 0.96, 0.62, 0.04, 1, 1, 1)
                 end
             end
             if not it.isStandardGreenArmor then

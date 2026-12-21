@@ -219,6 +219,11 @@ function Core:InitDB()
     if db.settings.snipeWeapons == nil then
         db.settings.snipeWeapons = false
     end
+    local validSnipeFilterModes = { ARMOR = true, BOTH = true, WEAPONS = true }
+    if not validSnipeFilterModes[db.settings.snipeFilterMode] then
+        db.settings.snipeFilterMode = db.settings.snipeWeapons and "BOTH" or "ARMOR"
+    end
+    db.settings.snipeWeapons = (db.settings.snipeFilterMode ~= "ARMOR")
     local validSalvagerEvModes = { ALWAYS = true, AUTO = true, OFF = true }
     if not validSalvagerEvModes[db.settings.salvagerEvMode] then
         db.settings.salvagerEvMode = "ALWAYS"
@@ -713,6 +718,37 @@ function Core:AdjustMinProfitSilver(deltaSteps, stepSize)
     local unitStep = stepSize or Data.MIN_PROFIT_SILVER_STEP
     local step = (deltaSteps or 0) * unitStep
     return self:SetMinProfitSilver(current + step, false)
+end
+
+function Core:GetSnipeFilterMode()
+    local mode = self.db and self.db.settings and self.db.settings.snipeFilterMode
+    if mode == "ARMOR" or mode == "BOTH" or mode == "WEAPONS" then
+        return mode
+    end
+    if self.db and self.db.settings and self.db.settings.snipeWeapons then
+        return "BOTH"
+    end
+    return "ARMOR"
+end
+
+function Core:SetSnipeFilterMode(mode)
+    self:EnsureDB()
+    if mode ~= "ARMOR" and mode ~= "BOTH" and mode ~= "WEAPONS" then
+        mode = "ARMOR"
+    end
+    self.db.settings.snipeFilterMode = mode
+    self.db.settings.snipeWeapons = (mode ~= "ARMOR")
+    if NS.UI then
+        NS.UI:UpdateControls()
+        NS.UI:RefreshConfigPanel()
+    end
+    return mode
+end
+
+function Core:CycleSnipeFilterMode()
+    local cur = self:GetSnipeFilterMode()
+    local nextMode = (cur == "ARMOR" and "BOTH") or (cur == "BOTH" and "WEAPONS") or "ARMOR"
+    return self:SetSnipeFilterMode(nextMode)
 end
 
 function Core:GetSalvagerEVMode()
@@ -2750,19 +2786,20 @@ function Core:HandleSlashCommand(input)
             NS.UI:UpdateControls()
         end
     elseif cmd == "weapons" or cmd == "armes" then
-        if arg == "on" then
-            self.db.settings.snipeWeapons = true
-        elseif arg == "off" then
-            self.db.settings.snipeWeapons = false
+        if arg == "armor" or arg == "armures" or arg == "off" then
+            self:SetSnipeFilterMode("ARMOR")
+        elseif arg == "both" or arg == "all" or arg == "on" then
+            self:SetSnipeFilterMode("BOTH")
+        elseif arg == "weapons" or arg == "armes" or arg == "only" then
+            self:SetSnipeFilterMode("WEAPONS")
         else
-            self.db.settings.snipeWeapons = not self.db.settings.snipeWeapons
+            self:CycleSnipeFilterMode()
         end
-        local stateStr = self.db.settings.snipeWeapons and Tr("|cffA3E635ACTIVÉES|r", "|cffA3E635ENABLED|r") or Tr("|cffEF4444DÉSACTIVÉES|r", "|cffEF4444DISABLED|r")
-        self:Print(Tr("Recherche des armes & bijoux verts désenchantables : ", "Snipe disenchantable green weapons & jewelry: ") .. stateStr)
-        if NS.UI then
-            NS.UI:UpdateControls()
-            NS.UI:RefreshConfigPanel()
-        end
+        local mode = self:GetSnipeFilterMode()
+        local label = (mode == "WEAPONS") and Tr("|cffF59E0BArmes seules|r", "|cffF59E0BWeapons only|r")
+            or ((mode == "BOTH") and Tr("|cffA3E635Armures + Armes|r", "|cffA3E635Armor + Weapons|r")
+            or Tr("|cff9CA3AFArmures seules|r", "|cff9CA3AFArmor only|r"))
+        self:Print(Tr("Filtre Sniper HV : ", "AH Sniper filter: ") .. label)
     elseif cmd == "salvagermode" or cmd == "salvmode" then
         if arg == "always" or arg == "toujours" or arg == "on" then
             self:SetSalvagerEVMode("ALWAYS", false)

@@ -12,28 +12,66 @@ NS.Tooltip = Tooltip
 -- ============================================================================
 -- Helpers
 -- ============================================================================
-local function FormatCoins(copper)
+local ICON_GOLD   = "|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:2:0|t"
+local ICON_SILVER = "|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:2:0|t"
+local ICON_COPPER = "|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:2:0|t"
+
+local function FormatCoins(copper, showSign)
     if copper == nil then
         return "|cff6B7280—|r"
     end
-    local amount = math.floor(copper + 0.5)
-    if amount <= 0 then
-        return "|cff6B72800c|r"
+    local raw = math.floor(copper + 0.5)
+    local sign = ""
+    if raw < 0 then
+        sign = "-"
+    elseif showSign and raw > 0 then
+        sign = "+"
     end
-    if GetCoinTextureString then
-        return GetCoinTextureString(amount)
+    local abs = math.abs(raw)
+    local g = math.floor(abs / 10000)
+    local s = math.floor((abs % 10000) / 100)
+    local c = abs % 100
+    if g > 0 then
+        if s > 0 then
+            return string.format("%s|cffFFFFFF%d|r%s |cffFFFFFF%02d|r%s", sign, g, ICON_GOLD, s, ICON_SILVER)
+        end
+        return string.format("%s|cffFFFFFF%d|r%s", sign, g, ICON_GOLD)
+    elseif s > 0 then
+        if c > 0 then
+            return string.format("%s|cffFFFFFF%d|r%s |cffFFFFFF%02d|r%s", sign, s, ICON_SILVER, c, ICON_COPPER)
+        end
+        return string.format("%s|cffFFFFFF%d|r%s", sign, s, ICON_SILVER)
     end
-    return Data:FormatMoney(amount)
+    return string.format("%s|cffFFFFFF%d|r%s", sign, c, ICON_COPPER)
 end
 
-local function FormatAvgQty(val)
-    if not val then
-        return "?"
+function Tooltip:FormatCoins(copper, showSign)
+    return FormatCoins(copper, showSign)
+end
+
+local function GetMaterialIconTag(matKey)
+    local mat = matKey and Data.MATERIALS_BY_KEY and Data.MATERIALS_BY_KEY[matKey]
+    if mat and mat.itemID then
+        local tex = select(5, Data.GetItemInfoInstant(mat.itemID))
+        if tex then
+            return string.format("|T%s:13:13:0:0:64:64:4:60:4:60|t ", tostring(tex))
+        end
     end
-    if val < 0.1 then
-        return string.format("%.2f", val)
+    return ""
+end
+
+local function GetComponentQtyRangeTag(comp, useSalvager)
+    local prob = comp and comp.prob or 0
+    if prob <= 5 then
+        return "x1"
     end
-    return string.format("%.1f", val)
+    local baseAvg = (comp.baseDisplayAvg or comp.baseCoeff or 0) / math.max(0.01, prob / 100)
+    if baseAvg >= 3.2 then
+        return useSalvager and "x2-6" or "x2-5"
+    elseif baseAvg >= 2.2 then
+        return useSalvager and "x2-4" or "x2-3"
+    end
+    return useSalvager and "x1-3" or "x1-2"
 end
 
 --- Extracts (itemID, itemLink) cleanly across both WoW Forever 12.x and Classic Era.
@@ -176,6 +214,69 @@ function Tooltip:AddMaterialTooltip(tooltip, mat, itemID)
     tooltip:Show()
 end
 
+--- Appends per-component DE probabilities, material names, average yields & net gold contributions
+--- to any GameTooltip (shared across Bag/AH tooltips, Sniper deal rows, and Disenchant bag rows).
+function Tooltip:AppendDEComponentLines(tooltip, bracketId, isWeapon, isRare, itemLevel)
+    if not tooltip then
+        return
+    end
+    if isRare then
+        local shardKey
+        if itemLevel and itemLevel >= 21 and itemLevel <= 25 then
+            shardKey = "small_glimmering"
+        else
+            local br = bracketId and Data.BRACKETS_BY_ID[bracketId] or (itemLevel and Data:GetBracketForItemLevel(itemLevel))
+            shardKey = br and br.rareShardKey or nil
+        end
+        if shardKey then
+            local matName = Data:GetMaterialDisplayName(shardKey)
+            local iconTag = GetMaterialIconTag(shardKey)
+            local unitP = Data:GetMaterialPrice(shardKey, Core.db and Core.db.prices)
+            local netVal = unitP and math.floor((unitP * Data.AH_TAX_MULTIPLIER) + 0.5) or nil
+            tooltip:AddDoubleLine(
+                string.format("%s|cff60A5FA100%%|r %s |cff9CA3AFx1|r", iconTag, matName),
+                netVal and FormatCoins(netVal) or "|cff6B7280—|r",
+                0.90, 0.92, 0.95, 1, 1, 1
+            )
+        end
+        return
+    end
+
+    local bracket = (bracketId and Data.BRACKETS_BY_ID[bracketId]) or (itemLevel and Data:GetBracketForItemLevel(itemLevel))
+    if not bracket then
+        return
+    end
+
+    local useSalvager = Core:IsSalvagerEVEnabled()
+    local comps = (isWeapon and bracket.weaponComponents) or bracket.components
+    -- Display highest-probability component first so the main drop stands out immediately
+    local ordered = {}
+    for _, c in ipairs(comps) do
+        ordered[#ordered + 1] = c
+    end
+    table.sort(ordered, function(a, b)
+        return (a.prob or 0) > (b.prob or 0)
+    end)
+
+    for _, comp in ipairs(ordered) do
+        local displayKey = comp.displayKey or comp.key
+        local matName = Data:GetMaterialDisplayName(displayKey)
+        local iconTag = GetMaterialIconTag(displayKey)
+        local prob = comp.prob or 0
+        local activeCoeff = useSalvager and comp.coeff or (comp.baseCoeff or comp.coeff)
+        local rangeTag = GetComponentQtyRangeTag(comp, useSalvager)
+        local unitEffPrice = Data:GetEffectiveMaterialPrice(comp.key, Core.db and Core.db.prices)
+        local contribNet = unitEffPrice and math.floor((unitEffPrice * activeCoeff * Data.AH_TAX_MULTIPLIER) + 0.5) or nil
+
+        local probColor = (prob >= 70) and "|cffA3E635" or ((prob >= 15) and "|cffF3F4F6" or "|cff9CA3AF")
+        tooltip:AddDoubleLine(
+            string.format("%s%s%d%%|r %s |cff9CA3AF%s|r", iconTag, probColor, prob, matName, rangeTag),
+            contribNet and FormatCoins(contribNet) or "|cff6B7280—|r",
+            0.90, 0.92, 0.95, 1, 1, 1
+        )
+    end
+end
+
 -- ============================================================================
 -- 2. Uncommon Green Armor Disenchanting Tooltip (Arcane Salvager EV)
 -- ============================================================================
@@ -216,23 +317,8 @@ function Tooltip:AddDisenchantTooltip(tooltip, itemLink, itemID)
         return
     end
 
-    -- Drop probabilities & average quantities (Arcane Salvager: +1 max bound on Dust & Essence; Base otherwise)
-    local comps = (isWeapon and bracket.weaponComponents) or bracket.components
-    for _, comp in ipairs(comps) do
-        local displayKey = comp.displayKey or comp.key
-        local matName = Data:GetMaterialDisplayName(displayKey)
-        local prob = comp.prob or 0
-        local activeCoeff = useSalvager and comp.coeff or (comp.baseCoeff or comp.coeff)
-        local avg = useSalvager and (comp.displayAvg or activeCoeff) or (comp.baseDisplayAvg or activeCoeff)
-        local unitEffPrice = Data:GetEffectiveMaterialPrice(comp.key, Core.db and Core.db.prices)
-        local contribNet = unitEffPrice and math.floor((unitEffPrice * activeCoeff * Data.AH_TAX_MULTIPLIER) + 0.5) or nil
-
-        tooltip:AddDoubleLine(
-            TrF("  %d%% %s |cff9CA3AF(moy. %s)|r", "  %d%% %s |cff9CA3AF(avg. %s)|r", prob, matName, FormatAvgQty(avg)),
-            contribNet and ("|cff9CA3AF" .. FormatCoins(contribNet) .. "|r") or "|cff6B7280—|r",
-            0.88, 0.90, 0.93, 0.8, 0.8, 0.8
-        )
-    end
+    -- Drop probabilities & average quantities (highest probability first, Arcane Salvager aware)
+    self:AppendDEComponentLines(tooltip, bracket.id, isWeapon, false, itemLevel)
 
     -- Net EV, Sniper Max Buyout & NPC Sell Price
     tooltip:AddDoubleLine(
