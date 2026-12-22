@@ -1000,7 +1000,7 @@ function UI:BuildTitleBar(parent)
     self.salvagerTimerBtn = timerBtn
 
     -- 1-Click Buy Arcane Salvager at AH button (right next to the timer pill)
-    local buySalvagerBtn = CreateFlatButton(header, 76, 22, "+1 HV")
+    local buySalvagerBtn = CreateFlatButton(header, 88, 22, "+1 HV")
     buySalvagerBtn:SetPoint("LEFT", timerBtn, "RIGHT", 4, 0)
     buySalvagerBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     buySalvagerBtn:SetStyle(COLORS.bg, COLORS.accentFill, COLORS.border, COLORS.accent, COLORS.muted)

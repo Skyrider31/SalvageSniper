@@ -30,6 +30,10 @@ end
 G.Tr = Tr
 G.TrF = TrF
 
+local COIN_GOLD   = "|TInterface\\MoneyFrame\\UI-GoldIcon:11:11:1:0|t"
+local COIN_SILVER = "|TInterface\\MoneyFrame\\UI-SilverIcon:11:11:1:0|t"
+local COIN_COPPER = "|TInterface\\MoneyFrame\\UI-CopperIcon:11:11:1:0|t"
+
 function Core:FormatMoney(copper, showSign, showCopper)
     local api = GetAPI()
     if api and api.FormatMoney then
@@ -41,13 +45,21 @@ function Core:FormatMoney(copper, showSign, showCopper)
     local g = math.floor(abs / 10000)
     local s = math.floor((abs % 10000) / 100)
     local c = abs % 100
-    local sign = neg and "-" or (showSign and "+" or "")
+    local sign = neg and "-" or ((showSign and abs > 0) and "+" or "")
     if g > 0 then
-        return string.format("%s%dg %ds", sign, g, s)
+        if showCopper and c > 0 then
+            return string.format("%s%d%s %02d%s %02d%s", sign, g, COIN_GOLD, s, COIN_SILVER, c, COIN_COPPER)
+        elseif s > 0 then
+            return string.format("%s%d%s %02d%s", sign, g, COIN_GOLD, s, COIN_SILVER)
+        end
+        return string.format("%s%d%s", sign, g, COIN_GOLD)
     elseif s > 0 then
-        return string.format("%s%ds %dc", sign, s, c)
+        if c > 0 then
+            return string.format("%s%d%s %02d%s", sign, s, COIN_SILVER, c, COIN_COPPER)
+        end
+        return string.format("%s%d%s", sign, s, COIN_SILVER)
     end
-    return string.format("%s%dc", sign, c)
+    return string.format("%s%d%s", sign, c, COIN_COPPER)
 end
 
 function Core:FormatDuration(sec)

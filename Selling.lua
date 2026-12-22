@@ -268,9 +268,9 @@ function Selling:GetUndercutLabel()
     if mode == "ALIGN" or val <= 0 then
         return Tr("aligné", "match")
     elseif mode == "SILVER" then
-        return TrF("-%d pa", "-%ds", val)
+        return string.format("-%d%s", val, Data.COIN_SILVER)
     else
-        return TrF("-%d pc", "-%dc", val)
+        return string.format("-%d%s", val, Data.COIN_COPPER)
     end
 end
 

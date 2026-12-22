@@ -226,7 +226,7 @@ function UI:BuildDisenchantTab(parent)
     sumText:SetPoint("LEFT", 8, 0)
     sumText:SetJustifyH("LEFT")
     sumText:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
-    sumText:SetText("0 sélectionnés  |  EV totale : 0c")
+    sumText:SetText("0 sélectionnés  |  EV totale : " .. Data:FormatMoney(0))
     self.deSummaryText = sumText
 
     local deStatusText = sumStrip:CreateFontString(nil, "OVERLAY", FONT_SUB)
@@ -271,7 +271,7 @@ function UI:BuildDisenchantTab(parent)
     sessLine1:SetPoint("RIGHT", -88, 0)
     sessLine1:SetJustifyH("LEFT")
     if sessLine1.SetWordWrap then sessLine1:SetWordWrap(false) end
-    sessLine1:SetText("Session DE : 0 objet  ·  Compos obtenus (-5%) : |cffA3E6350c|r")
+    sessLine1:SetText("Session DE : 0 objet  ·  Compos obtenus (-5%) : |cffA3E635" .. Data:FormatMoney(0) .. "|r")
     sessLine1:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
     self.deSessionLine1 = sessLine1
 
@@ -280,7 +280,7 @@ function UI:BuildDisenchantTab(parent)
     sessLine2:SetPoint("RIGHT", -96, 0)
     sessLine2:SetJustifyH("LEFT")
     if sessLine2.SetWordWrap then sessLine2:SetWordWrap(false) end
-    sessLine2:SetText("Dépensé (Sniper) : 0c  ->  Désenchantez des objets pour suivre vos gains.")
+    sessLine2:SetText("Dépensé (Sniper) : " .. Data:FormatMoney(0) .. "  ->  Désenchantez des objets pour suivre vos gains.")
     sessLine2:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
     self.deSessionLine2 = sessLine2
 
@@ -603,9 +603,7 @@ function UI:CreateDisenchantRow(parent, idx)
             if NS.Tooltip and NS.Tooltip.AppendDEComponentLines then
                 NS.Tooltip:AppendDEComponentLines(GameTooltip, it.bracketId, it.isWeapon, it.isRare, it.itemLevel)
             end
-            local fmtCoins = (NS.Tooltip and NS.Tooltip.FormatCoins)
-                and function(c, s) return NS.Tooltip:FormatCoins(c, s) end
-                or function(c, s) return Data:FormatMoney(c, s) end
+            local fmtCoins = function(c, s) return Data:FormatMoney(c, s) end
             GameTooltip:AddDoubleLine(Tr("Position sac :", "Bag slot:"), string.format("Sac %d, Slot %d", it.bag, it.slot), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine("Item Level :", string.format("%d%s", it.itemLevel, it.bracketLabel and (" (" .. it.bracketLabel .. ")") or ""), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine(Tr("Revente PNJ :", "Vendor sell:"), fmtCoins(it.sellPrice), 0.75, 0.78, 0.82, 1, 1, 1)
@@ -794,8 +792,8 @@ function UI:UpdateDESessionCard()
         ))
     elseif s.disenchanted == 0 and s.pendingBuysCount > 0 then
         self.deSessionLine2:SetText(TrF(
-            "En attente : |cffF3F4F6%d|r achat%s Sniper (%s) — profit calculé dès le 1er DE.",
-            "Pending: |cffF3F4F6%d|r Sniper buy%s (%s) — profit tracks from your 1st DE.",
+            "En attente : |cffF3F4F6%d|r achat%s Sniper (|cffF3F4F6%s|r) — profit calculé dès le 1er DE.",
+            "Pending: |cffF3F4F6%d|r Sniper buy%s (|cffF3F4F6%s|r) — profit tracks from your 1st DE.",
             s.pendingBuysCount,
             s.pendingBuysCount > 1 and "s" or "",
             Data:FormatMoney(s.pendingBuysCost)

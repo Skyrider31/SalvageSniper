@@ -48,28 +48,28 @@ function UI:BuildSellingTab(parent)
     local bagLineText = sumCard:CreateFontString(nil, "OVERLAY", FONT_TEXT)
     bagLineText:SetPoint("TOPLEFT", 10, -6)
     bagLineText:SetJustifyH("LEFT")
-    bagLineText:SetText("En sacs : 0 compos  ->  |cffA3E6350c|r nets")
+    bagLineText:SetText("En sacs : 0 compos  ->  |cffA3E635" .. Data:FormatMoney(0) .. "|r nets")
     bagLineText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
     self.sellBagLineText = bagLineText
 
     local ownedLineText = sumCard:CreateFontString(nil, "OVERLAY", FONT_TEXT)
     ownedLineText:SetPoint("TOPLEFT", 10, -24)
     ownedLineText:SetJustifyH("LEFT")
-    ownedLineText:SetText("En vente HV : 0 ench.  ->  |cffA3E6350c|r nets")
+    ownedLineText:SetText("En vente HV : 0 ench.  ->  |cffA3E635" .. Data:FormatMoney(0) .. "|r nets")
     ownedLineText:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
     self.sellOwnedLineText = ownedLineText
 
     local soldLineText = sumCard:CreateFontString(nil, "OVERLAY", FONT_TEXT)
     soldLineText:SetPoint("TOPLEFT", 10, -42)
     soldLineText:SetJustifyH("LEFT")
-    soldLineText:SetText("Vendu (boîte aux lettres) : 0  ->  |cff60A5FA0c|r nets")
+    soldLineText:SetText("Vendu (boîte aux lettres) : 0  ->  |cff60A5FA" .. Data:FormatMoney(0) .. "|r nets")
     soldLineText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
     self.sellSoldLineText = soldLineText
 
     local totalLineText = sumCard:CreateFontString(nil, "OVERLAY", FONT_TITLE)
     totalLineText:SetPoint("BOTTOMLEFT", 10, 7)
     totalLineText:SetJustifyH("LEFT")
-    totalLineText:SetText("Or total estimé : |cffD9F99D0c|r")
+    totalLineText:SetText("Or total estimé : |cffD9F99D" .. Data:FormatMoney(0) .. "|r")
     totalLineText:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
     self.sellNetGainText = totalLineText
 
@@ -106,7 +106,7 @@ function UI:BuildSellingTab(parent)
     local pocketRightText = sumCard:CreateFontString(nil, "OVERLAY", FONT_SUB)
     pocketRightText:SetPoint("TOPRIGHT", -10, -24)
     pocketRightText:SetJustifyH("RIGHT")
-    pocketRightText:SetText(Tr("Sur vous : 0c", "On hand: 0c"))
+    pocketRightText:SetText(Tr("Sur vous : |cffF3F4F6", "On hand: |cffF3F4F6") .. Data:FormatMoney(0) .. "|r")
     pocketRightText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
     self.sellPocketText = pocketRightText
 
@@ -179,9 +179,9 @@ function UI:BuildSellingTab(parent)
     ucLabel:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
 
     local ucPresets = {
-        { id = "ALIGN",    fr = "0 (Aligner)", en = "0 (Match)", width = 88, mode = "ALIGN",  val = 0 },
-        { id = "COPPER_1", fr = "-1 pc",       en = "-1c",       width = 54, mode = "COPPER", val = 1 },
-        { id = "SILVER_1", fr = "-1 pa",       en = "-1s",       width = 54, mode = "SILVER", val = 1 },
+        { id = "ALIGN",    fr = "0 (Aligner)",               en = "0 (Match)",                 width = 88, mode = "ALIGN",  val = 0 },
+        { id = "COPPER_1", fr = "-1" .. Data.COIN_COPPER,    en = "-1" .. Data.COIN_COPPER,    width = 48, mode = "COPPER", val = 1 },
+        { id = "SILVER_1", fr = "-1" .. Data.COIN_SILVER,    en = "-1" .. Data.COIN_SILVER,    width = 48, mode = "SILVER", val = 1 },
     }
     self.sellUndercutButtons = {}
     local prevUC = ucLabel
@@ -198,8 +198,8 @@ function UI:BuildSellingTab(parent)
         prevUC = b
     end
 
-    -- Custom undercut unit toggle (pc / pa) + numeric input box on the right
-    local ucUnitBtn = CreateFlatButton(ucStrip, 32, 20, "pc")
+    -- Custom undercut unit toggle (copper / silver coin icon) + numeric input box on the right
+    local ucUnitBtn = CreateFlatButton(ucStrip, 28, 20, Data.COIN_COPPER)
     ucUnitBtn:SetPoint("RIGHT", -6, 0)
     ucUnitBtn.onEnterTooltip = function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -573,10 +573,10 @@ function UI:BuildSellingTab(parent)
     end
 
     AddCol(colBar, "Sel.", "Sel.", 2, 28, "CENTER")
-    AddCol(colBar, "Composant (Qté)", "Material (Qty)", 32, 214, "LEFT")
-    AddCol(colBar, "HV -> Ton prix", "AH -> Your price", 250, 132, "RIGHT")
-    AddCol(colBar, "Piles", "Stacks", 386, 68, "CENTER")
-    AddCol(colBar, "Net (-5%)", "Net (-5%)", 458, 74, "RIGHT")
+    AddCol(colBar, "Composant (Qté)", "Material (Qty)", 32, 208, "LEFT")
+    AddCol(colBar, "HV -> Ton prix", "AH -> Your price", 244, 138, "RIGHT")
+    AddCol(colBar, "Piles", "Stacks", 386, 64, "CENTER")
+    AddCol(colBar, "Net (-5%)", "Net (-5%)", 454, 78, "RIGHT")
     AddCol(colBar, "Action", "Action", 536, 62, "CENTER")
 
     -- Column headers for "En vente HV" (602px usable row width)
@@ -860,7 +860,7 @@ function UI:CreateSellingRow(parent, idx)
 
     local nameText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
     nameText:SetPoint("LEFT", icon, "RIGHT", 6, 0)
-    nameText:SetWidth(188)
+    nameText:SetWidth(182)
     nameText:SetJustifyH("LEFT")
     if nameText.SetWordWrap then
         nameText:SetWordWrap(false)
@@ -868,21 +868,21 @@ function UI:CreateSellingRow(parent, idx)
     row.nameText = nameText
 
     local priceText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
-    priceText:SetPoint("LEFT", 250, 0)
-    priceText:SetWidth(132)
+    priceText:SetPoint("LEFT", 244, 0)
+    priceText:SetWidth(138)
     priceText:SetJustifyH("RIGHT")
     row.priceText = priceText
 
     local trendText = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
-    trendText:SetPoint("LEFT", 250, -7)
-    trendText:SetWidth(132)
+    trendText:SetPoint("LEFT", 244, -7)
+    trendText:SetWidth(138)
     trendText:SetJustifyH("RIGHT")
     trendText:Hide()
     row.trendText = trendText
 
     -- Clickable per-row stack size override pill
-    local stackBtn = CreateFlatButton(row, 66, 20, "1x1")
-    stackBtn:SetPoint("LEFT", 387, 0)
+    local stackBtn = CreateFlatButton(row, 64, 20, "1x1")
+    stackBtn:SetPoint("LEFT", 386, 0)
     stackBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.muted)
     stackBtn.onEnterTooltip = function(self)
         if not row.entry then return end
@@ -900,8 +900,8 @@ function UI:CreateSellingRow(parent, idx)
     row.stackBtn = stackBtn
 
     local netText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
-    netText:SetPoint("LEFT", 458, 0)
-    netText:SetWidth(74)
+    netText:SetPoint("LEFT", 454, 0)
+    netText:SetWidth(78)
     netText:SetJustifyH("RIGHT")
     row.netText = netText
 
@@ -1090,7 +1090,7 @@ function UI:UpdateSellControls()
         self.sellUCBox:SetText(tostring(ucMode == "ALIGN" and 0 or ucVal))
     end
     if self.sellUCUnitBtn then
-        self.sellUCUnitBtn.label:SetText(ucMode == "SILVER" and Tr("pa", "s") or Tr("pc", "c"))
+        self.sellUCUnitBtn.label:SetText(ucMode == "SILVER" and Data.COIN_SILVER or Data.COIN_COPPER)
         if activePreset == nil then
             self.sellUCUnitBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
         else
@@ -1268,11 +1268,11 @@ function UI:RefreshSellingList()
                 Data:FormatMoney(soldNet)
             ))
         else
-            self.sellSoldLineText:SetText(Tr("Vendu (boîte) : 0  ->  |cff6B72800c|r", "Sold (mail): 0  ->  |cff6B72800c|r"))
+            self.sellSoldLineText:SetText(Tr("Vendu (boîte) : 0  ->  |cff6B7280", "Sold (mail): 0  ->  |cff6B7280") .. Data:FormatMoney(0) .. "|r")
         end
     end
     if self.sellPocketText then
-        self.sellPocketText:SetText(Tr("Sur vous : ", "On hand: ") .. Data:FormatMoney(pocketGold))
+        self.sellPocketText:SetText(Tr("Sur vous : |cffF3F4F6", "On hand: |cffF3F4F6") .. Data:FormatMoney(pocketGold) .. "|r")
     end
     if self.sellNetGainText then
         self.sellNetGainText:SetText(Tr("Or total estimé : |cffD9F99D", "Est. total gold: |cffD9F99D") .. Data:FormatMoney(grandTotal) .. "|r")

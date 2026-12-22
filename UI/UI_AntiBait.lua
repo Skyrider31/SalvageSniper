@@ -138,7 +138,7 @@ function UI:BuildAntiBaitTab(parent)
     local budgets = (AntiBait and AntiBait.MAX_BUDGET_OPTIONS) or { 10, 25, 50, 100, 250 }
     for idx = #budgets, 1, -1 do
         local g = budgets[idx]
-        local bBtn = CreateFlatButton(cfgStrip, g >= 100 and 42 or 36, 20, tostring(g) .. "g")
+        local bBtn = CreateFlatButton(cfgStrip, g >= 100 and 46 or 40, 20, tostring(g) .. Data.COIN_GOLD_SMALL)
         if not prevBudBtn then
             bBtn:SetPoint("RIGHT", -6, 0)
         else
@@ -146,7 +146,7 @@ function UI:BuildAntiBaitTab(parent)
         end
         bBtn.onEnterTooltip = function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(TrF("Budget max par snipe : %dg", "Max budget per snipe: %dg", g), 0.64, 0.90, 0.21)
+            GameTooltip:SetText(TrF("Budget max par snipe : %s", "Max budget per snipe: %s", Data:FormatMoney(g * 10000)), 0.64, 0.90, 0.21)
             GameTooltip:AddLine(Tr("Plafond de sécurité par achat pour ne jamais dépenser plus que prévu sur un gros mur.", "Safety cap per purchase so you never overspend on a large mispriced wall."), 0.82, 0.85, 0.90, true)
             GameTooltip:Show()
         end
@@ -325,6 +325,7 @@ function UI:BuildAntiBaitTab(parent)
         wallText:SetPoint("LEFT", 296, 0)
         wallText:SetWidth(102)
         wallText:SetJustifyH("RIGHT")
+        wallText:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
         row.wallText = wallText
 
         local profitText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)

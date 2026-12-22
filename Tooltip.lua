@@ -12,41 +12,12 @@ NS.Tooltip = Tooltip
 -- ============================================================================
 -- Helpers
 -- ============================================================================
-local ICON_GOLD   = "|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:2:0|t"
-local ICON_SILVER = "|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:2:0|t"
-local ICON_COPPER = "|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:2:0|t"
-
 local function FormatCoins(copper, showSign)
-    if copper == nil then
-        return "|cff6B7280—|r"
-    end
-    local raw = math.floor(copper + 0.5)
-    local sign = ""
-    if raw < 0 then
-        sign = "-"
-    elseif showSign and raw > 0 then
-        sign = "+"
-    end
-    local abs = math.abs(raw)
-    local g = math.floor(abs / 10000)
-    local s = math.floor((abs % 10000) / 100)
-    local c = abs % 100
-    if g > 0 then
-        if s > 0 then
-            return string.format("%s|cffFFFFFF%d|r%s |cffFFFFFF%02d|r%s", sign, g, ICON_GOLD, s, ICON_SILVER)
-        end
-        return string.format("%s|cffFFFFFF%d|r%s", sign, g, ICON_GOLD)
-    elseif s > 0 then
-        if c > 0 then
-            return string.format("%s|cffFFFFFF%d|r%s |cffFFFFFF%02d|r%s", sign, s, ICON_SILVER, c, ICON_COPPER)
-        end
-        return string.format("%s|cffFFFFFF%d|r%s", sign, s, ICON_SILVER)
-    end
-    return string.format("%s|cffFFFFFF%d|r%s", sign, c, ICON_COPPER)
+    return Data:FormatMoney(copper, showSign)
 end
 
 function Tooltip:FormatCoins(copper, showSign)
-    return FormatCoins(copper, showSign)
+    return Data:FormatMoney(copper, showSign)
 end
 
 local function GetMaterialIconTag(matKey)

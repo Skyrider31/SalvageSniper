@@ -900,7 +900,16 @@ function Data:CalculateProfit(evCopper, buyoutPrice)
     return profitCopper, discountPct, roiPct
 end
 
---- Formats a copper amount as compact colored gold/silver/copper string (e.g. "1g 24s" or "42s 50c").
+-- Native WoW coin icons (work identically across WoW Forever 12.x & Classic Era 1.15.x)
+Data.COIN_GOLD         = "|TInterface\\MoneyFrame\\UI-GoldIcon:11:11:1:0|t"
+Data.COIN_SILVER       = "|TInterface\\MoneyFrame\\UI-SilverIcon:11:11:1:0|t"
+Data.COIN_COPPER       = "|TInterface\\MoneyFrame\\UI-CopperIcon:11:11:1:0|t"
+Data.COIN_GOLD_SMALL   = "|TInterface\\MoneyFrame\\UI-GoldIcon:10:10:1:0|t"
+Data.COIN_SILVER_SMALL = "|TInterface\\MoneyFrame\\UI-SilverIcon:10:10:1:0|t"
+Data.COIN_COPPER_SMALL = "|TInterface\\MoneyFrame\\UI-CopperIcon:10:10:1:0|t"
+
+--- Formats a copper amount with native WoW gold/silver/copper coin icons.
+--- Inherits caller color (no internal |r color resets), so outer lime/red/blue/amber/white wrappers apply cleanly.
 function Data:FormatMoney(copper, showSign, showCopper)
     if copper == nil then
         return "|cff6B7280—|r"
@@ -921,20 +930,20 @@ function Data:FormatMoney(copper, showSign, showCopper)
 
     if gold > 0 then
         if showCopper and cop > 0 then
-            return string.format("%s|cffFFD700%dg|r |cffC7C7CF%ds|r |cffEDA55F%dc|r", sign, gold, silver, cop)
+            return string.format("%s%d%s %02d%s %02d%s", sign, gold, Data.COIN_GOLD, silver, Data.COIN_SILVER, cop, Data.COIN_COPPER)
         elseif silver > 0 then
-            return string.format("%s|cffFFD700%dg|r |cffC7C7CF%ds|r", sign, gold, silver)
+            return string.format("%s%d%s %02d%s", sign, gold, Data.COIN_GOLD, silver, Data.COIN_SILVER)
         else
-            return string.format("%s|cffFFD700%dg|r", sign, gold)
+            return string.format("%s%d%s", sign, gold, Data.COIN_GOLD)
         end
     elseif silver > 0 then
         if cop > 0 then
-            return string.format("%s|cffC7C7CF%ds|r |cffEDA55F%dc|r", sign, silver, cop)
+            return string.format("%s%d%s %02d%s", sign, silver, Data.COIN_SILVER, cop, Data.COIN_COPPER)
         else
-            return string.format("%s|cffC7C7CF%ds|r", sign, silver)
+            return string.format("%s%d%s", sign, silver, Data.COIN_SILVER)
         end
     else
-        return string.format("%s|cffEDA55F%dc|r", sign, cop)
+        return string.format("%s%d%s", sign, cop, Data.COIN_COPPER)
     end
 end
 

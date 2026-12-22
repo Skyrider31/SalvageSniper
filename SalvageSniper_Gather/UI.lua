@@ -265,14 +265,14 @@ function UI:Initialize()
 
         local nameTxt = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         nameTxt:SetPoint("LEFT", icon, "RIGHT", 4, 0)
-        nameTxt:SetPoint("RIGHT", -72, 0)
+        nameTxt:SetPoint("RIGHT", -80, 0)
         nameTxt:SetJustifyH("LEFT")
         nameTxt:SetWordWrap(false)
         row.nameText = nameTxt
 
         local valTxt = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         valTxt:SetPoint("RIGHT", -3, 0)
-        valTxt:SetWidth(68)
+        valTxt:SetWidth(76)
         valTxt:SetJustifyH("RIGHT")
         row.valText = valTxt
 
@@ -456,7 +456,7 @@ function UI:Refresh()
     if sum.session.totalNet > 0 then
         self.sessionGoldText:SetText("|cffA3E635" .. Core:FormatMoney(sum.session.totalNet, true) .. "|r")
     else
-        self.sessionGoldText:SetText("|cff9CA3AF0c|r")
+        self.sessionGoldText:SetText("|cff9CA3AF" .. Core:FormatMoney(0) .. "|r")
     end
 
     if sum.gph > 0 then

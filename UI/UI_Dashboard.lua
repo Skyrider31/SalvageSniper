@@ -24,27 +24,27 @@ local GRID_LINE_COUNT = 5
 
 local COLOR_BLUE = { 0.376, 0.647, 0.980, 1.00 } -- #60A5FA
 
---- Formats copper compactly for Y-axis ticks (e.g. "125g", "4.5g", "60s", "0g").
+--- Formats copper compactly with native coin icons for Y-axis ticks & compact KPI pills.
 local function FormatAxisMoney(copper)
     if not copper or math.abs(copper) < 1 then
-        return "0g"
+        return "0" .. Data.COIN_GOLD_SMALL
     end
     local sign = copper < 0 and "-" or ""
     local absC = math.abs(copper)
     if absC >= 100000 then
         -- >= 10g -> whole gold
-        return string.format("%s%dg", sign, math.floor((absC / 10000) + 0.5))
+        return string.format("%s%d%s", sign, math.floor((absC / 10000) + 0.5), Data.COIN_GOLD_SMALL)
     elseif absC >= 10000 then
         -- 1g..9.9g -> 1 decimal gold
         local g = absC / 10000
         if math.abs(g - math.floor(g + 0.5)) < 0.05 then
-            return string.format("%s%dg", sign, math.floor(g + 0.5))
+            return string.format("%s%d%s", sign, math.floor(g + 0.5), Data.COIN_GOLD_SMALL)
         end
-        return string.format("%s%.1fg", sign, g)
+        return string.format("%s%.1f%s", sign, g, Data.COIN_GOLD_SMALL)
     elseif absC >= 100 then
-        return string.format("%s%ds", sign, math.floor((absC / 100) + 0.5))
+        return string.format("%s%d%s", sign, math.floor((absC / 100) + 0.5), Data.COIN_SILVER_SMALL)
     else
-        return string.format("%s%dc", sign, math.floor(absC + 0.5))
+        return string.format("%s%d%s", sign, math.floor(absC + 0.5), Data.COIN_COPPER_SMALL)
     end
 end
 
@@ -651,22 +651,22 @@ function UI:BuildDashboardTab(parent)
     self:BindText(brCol1, "Palier", "Bracket")
 
     local brCol2 = brHdr:CreateFontString(nil, "OVERLAY", FONT_SUB)
-    brCol2:SetPoint("LEFT", 84, 0)
+    brCol2:SetPoint("LEFT", 80, 0)
     brCol2:SetWidth(36)
     brCol2:SetJustifyH("RIGHT")
     brCol2:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
     self:BindText(brCol2, "Qté", "Qty")
 
     local brCol3 = brHdr:CreateFontString(nil, "OVERLAY", FONT_SUB)
-    brCol3:SetPoint("LEFT", 126, 0)
-    brCol3:SetWidth(72)
+    brCol3:SetPoint("LEFT", 120, 0)
+    brCol3:SetWidth(78)
     brCol3:SetJustifyH("RIGHT")
     brCol3:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
     self:BindText(brCol3, "Dépensé", "Spent")
 
     local brCol4 = brHdr:CreateFontString(nil, "OVERLAY", FONT_SUB)
     brCol4:SetPoint("RIGHT", -6, 0)
-    brCol4:SetWidth(84)
+    brCol4:SetWidth(88)
     brCol4:SetJustifyH("RIGHT")
     brCol4:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
     self:BindText(brCol4, "Profit est.", "Est. Profit")
@@ -705,22 +705,22 @@ function UI:BuildDashboardTab(parent)
         row.lbl = lbl
 
         local qty = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
-        qty:SetPoint("LEFT", 84, 0)
+        qty:SetPoint("LEFT", 80, 0)
         qty:SetWidth(36)
         qty:SetJustifyH("RIGHT")
         qty:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
         row.qty = qty
 
         local spent = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
-        spent:SetPoint("LEFT", 126, 0)
-        spent:SetWidth(72)
+        spent:SetPoint("LEFT", 120, 0)
+        spent:SetWidth(78)
         spent:SetJustifyH("RIGHT")
-        spent:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+        spent:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
         row.spent = spent
 
         local prof = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
         prof:SetPoint("RIGHT", -6, 0)
-        prof:SetWidth(84)
+        prof:SetWidth(88)
         prof:SetJustifyH("RIGHT")
         row.prof = prof
 
@@ -778,7 +778,7 @@ function UI:BuildDashboardTab(parent)
     self:BindText(mCol1, "Composant", "Material")
 
     local mCol2 = matHdr:CreateFontString(nil, "OVERLAY", FONT_SUB)
-    mCol2:SetPoint("RIGHT", -90, 0)
+    mCol2:SetPoint("RIGHT", -96, 0)
     mCol2:SetWidth(48)
     mCol2:SetJustifyH("RIGHT")
     mCol2:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
@@ -786,7 +786,7 @@ function UI:BuildDashboardTab(parent)
 
     local mCol3 = matHdr:CreateFontString(nil, "OVERLAY", FONT_SUB)
     mCol3:SetPoint("RIGHT", -6, 0)
-    mCol3:SetWidth(80)
+    mCol3:SetWidth(88)
     mCol3:SetJustifyH("RIGHT")
     mCol3:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
     self:BindText(mCol3, "Valeur (-5%)", "Net (-5%)")
@@ -827,14 +827,14 @@ function UI:BuildDashboardTab(parent)
 
         local name = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
         name:SetPoint("LEFT", icon, "RIGHT", 6, 0)
-        name:SetPoint("RIGHT", row, "RIGHT", -142, 0)
+        name:SetPoint("RIGHT", row, "RIGHT", -148, 0)
         name:SetJustifyH("LEFT")
         name:SetWordWrap(false)
         name:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
         row.name = name
 
         local qty = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
-        qty:SetPoint("RIGHT", -90, 0)
+        qty:SetPoint("RIGHT", -96, 0)
         qty:SetWidth(48)
         qty:SetJustifyH("RIGHT")
         qty:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
@@ -842,7 +842,7 @@ function UI:BuildDashboardTab(parent)
 
         local val = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
         val:SetPoint("RIGHT", -6, 0)
-        val:SetWidth(80)
+        val:SetWidth(88)
         val:SetJustifyH("RIGHT")
         row.val = val
 
@@ -1032,8 +1032,8 @@ function UI:RenderMaterialPriceGraph(period)
         self.dashGraphTitle:SetText(TrF("Prix moyen par heure (00h–23h) — %s", "Avg. Price by Hour (00h–23h) — %s", matName))
         self.dashLegendText:SetText(Tr("|cffA3E635■ Pic|r  |cff60A5FA■ Maint.|r  |cffF59E0B■ Bas|r", "|cffA3E635■ Peak|r  |cff60A5FA■ Now|r  |cffF59E0B■ Low|r"))
     else
-        local curStr = trend.currentPrice and Data:FormatMoney(trend.currentPrice) or "—"
-        local avgStr = trend.avgPrice and Data:FormatMoney(trend.avgPrice) or "—"
+        local curStr = trend.currentPrice and ("|cffF3F4F6" .. Data:FormatMoney(trend.currentPrice) .. "|r") or "—"
+        local avgStr = trend.avgPrice and ("|cffF3F4F6" .. Data:FormatMoney(trend.avgPrice) .. "|r") or "—"
         self.dashGraphTitle:SetText(TrF("Historique de prix — %s", "Price History — %s", matName))
         self.dashLegendText:SetText(TrF("Actuel : %s  |  Moy. : %s", "Now: %s  |  Avg: %s", curStr, avgStr))
     end
@@ -1674,7 +1674,8 @@ function UI:RefreshDashboard()
     self.dashCardVol.valueText:SetText(TrF("|cffF3F4F6%d|r DE  |cff6B7280/|r |cffF3F4F6%d|r ach.", "|cffF3F4F6%d|r DE  |cff6B7280/|r |cffF3F4F6%d|r buy", summary.deCount or 0, summary.boughtCount or 0))
     if volCount > 0 then
         local avgPerItem = math.floor((mp / volCount) + 0.5)
-        self.dashCardVol.subText:SetText(TrF("Moy. %s / objet", "Avg. %s / item", Data:FormatMoney(avgPerItem, true)))
+        local avgColor = (avgPerItem >= 0) and "|cffA3E635" or "|cffEF4444"
+        self.dashCardVol.subText:SetText(TrF("Moy. %s%s|r / objet", "Avg. %s%s|r / item", avgColor, Data:FormatMoney(avgPerItem, true)))
     else
         self.dashCardVol.subText:SetText(Tr("0 jour actif", "0 active days"))
     end

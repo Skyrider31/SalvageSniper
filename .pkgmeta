@@ -8,3 +8,4 @@ ignore:
   - .pkgmeta
   - README.md
   - release.ps1
+  - Media/CurseForge

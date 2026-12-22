@@ -345,10 +345,10 @@ function UI:BuildConfigPanel(parent)
     marginWidget:EnableMouseWheel(true)
     self.marginWidget = marginWidget
 
-    -- Minimum Flat Profit Filter (Silver, combined with Margin %): Min: [ 0 s ]
+    -- Minimum Flat Profit Filter (Silver, combined with Margin %): Min: [ 0 (silver coin) ]
     -- 0 = disabled; click to type exact silver amount or scroll (+/-5s, Shift +/-1s)
     local minProfitWidget = CreateFrame("Frame", nil, container)
-    minProfitWidget:SetSize(86, 20)
+    minProfitWidget:SetSize(90, 20)
     minProfitWidget:SetPoint("RIGHT", marginWidget, "LEFT", -6, 0)
     minProfitWidget:EnableMouse(true)
     minProfitWidget:EnableMouseWheel(true)
@@ -394,16 +394,16 @@ function UI:BuildConfigPanel(parent)
     end)
 
     local minValueBox = CreateFrame("Frame", nil, minProfitWidget, BACKDROP_TEMPLATE)
-    minValueBox:SetSize(56, 20)
+    minValueBox:SetSize(60, 20)
     minValueBox:SetPoint("RIGHT", 0, 0)
     ApplyDarkBackdrop(minValueBox, COLORS.bg, COLORS.border)
     minValueBox:EnableMouse(true)
     minValueBox:EnableMouseWheel(true)
 
     local silverUnitText = minValueBox:CreateFontString(nil, "OVERLAY", FONT_TEXT)
-    silverUnitText:SetPoint("RIGHT", -5, 0)
-    silverUnitText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
-    silverUnitText:SetText("s")
+    silverUnitText:SetPoint("RIGHT", -4, 0)
+    silverUnitText:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
+    silverUnitText:SetText(Data.COIN_SILVER)
 
     local minProfitEditBox = CreateFrame("EditBox", nil, minValueBox)
     minProfitEditBox:SetPoint("TOPLEFT", 4, 0)
@@ -1620,9 +1620,7 @@ function UI:CreateFeedRow(parent, idx)
             if NS.Tooltip and NS.Tooltip.AppendDEComponentLines then
                 NS.Tooltip:AppendDEComponentLines(GameTooltip, self.deal.bracketId, self.deal.isWeapon, false, self.deal.itemLevel)
             end
-            local fmtCoins = (NS.Tooltip and NS.Tooltip.FormatCoins)
-                and function(c, s) return NS.Tooltip:FormatCoins(c, s) end
-                or function(c, s) return Data:FormatMoney(c, s) end
+            local fmtCoins = function(c, s) return Data:FormatMoney(c, s) end
             GameTooltip:AddDoubleLine(Tr("Tranche ilvl :", "ilvl bracket:"), string.format("%d (%s)", self.deal.itemLevel, self.deal.bracketLabel), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine(Tr("EV nette (-5%) :", "Net EV (-5%):"), fmtCoins(self.deal.ev), 0.75, 0.78, 0.82, 1, 1, 1)
             GameTooltip:AddDoubleLine(Tr("Prix d'achat :", "Buyout price:"), fmtCoins(self.deal.buyoutPrice), 0.75, 0.78, 0.82, 1, 1, 1)
