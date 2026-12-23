@@ -2796,6 +2796,11 @@ function Core:HandleSlashCommand(input)
         if NS.UI then
             NS.UI:ShowTab("SELLING")
         end
+    elseif cmd == "convert" or cmd == "essences" or cmd == "essence" then
+        if NS.UI then
+            NS.UI.sellSubTab = "CONVERT"
+            NS.UI:ShowTab("SELLING")
+        end
     elseif cmd == "antibait" or cmd == "bait" or cmd == "appat" then
         if NS.UI then
             NS.UI:ShowTab("ANTIBAIT")
@@ -2981,6 +2986,7 @@ function Core:HandleSlashCommand(input)
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss lang [fr|en]|r — Changer la langue (Français / English)", "  |cffA3E635/ss lang [fr|en]|r — Switch language (French / English)"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss de|r — Ouvrir directement l'onglet Désenchantement", "  |cffA3E635/ss de|r — Open the Disenchant tab"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss sell|r / |cffA3E635/ss ventes|r — Ouvrir l'onglet Ventes", "  |cffA3E635/ss sell|r — Open the Selling tab"))
+        DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss convert|r / |cffA3E635/ss essences|r — Ouvrir la file de conversion d'essences (molette / HV ouvert)", "  |cffA3E635/ss convert|r / |cffA3E635/ss essences|r — Open the Essence Conversion Queue (mousewheel / AH-open safe)"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss stats|r / |cffA3E635/ss bilan|r — Ouvrir le tableau de bord & graphique de profits", "  |cffA3E635/ss stats|r / |cffA3E635/ss dashboard|r — Open the Profit & RNG Dashboard tab"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss tooltip [on|off]|r — Infobulles prix HV sur les composants", "  |cffA3E635/ss tooltip [on|off]|r — Toggle AH price tooltips on materials"))
         DEFAULT_CHAT_FRAME:AddMessage(Tr("  |cffA3E635/ss detooltip [on|off]|r — Infobulles EV DE sur les armures vertes", "  |cffA3E635/ss detooltip [on|off]|r — Toggle DE EV tooltips on green armor"))
@@ -3284,6 +3290,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     elseif event == "MODIFIER_STATE_CHANGED" then
         if NS.Disenchant then
             NS.Disenchant:OnModifierStateChanged(arg1, arg2)
+        end
+        if NS.Selling then
+            NS.Selling:OnModifierStateChanged(arg1, arg2)
         end
     elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
         if arg1 == Core.SALVAGER_ITEM_ID and NS.UI and NS.UI.RefreshSalvagerHUDIcon then

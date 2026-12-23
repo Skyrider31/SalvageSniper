@@ -208,15 +208,70 @@ function UI:BuildSellingTab(parent)
 
     -- 2. Optional Essence Arbitrage Synergy Banner (dynamically shown/hidden)
     local arbBanner = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
-    arbBanner:SetHeight(24)
+    arbBanner:SetHeight(26)
     arbBanner:SetPoint("TOPLEFT", sumCard, "BOTTOMLEFT", 0, -5)
     arbBanner:SetPoint("TOPRIGHT", sumCard, "BOTTOMRIGHT", 0, -5)
     ApplyDarkBackdrop(arbBanner, COLORS.amberFill, COLORS.amber)
     arbBanner:EnableMouse(true)
 
-    local arbText = arbBanner:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    local arbQueueBtn = self:BindText(CreateFlatButton(arbBanner, 56, 20, "File ->"), "File ->", "Queue ->")
+    arbQueueBtn:SetPoint("RIGHT", -4, 0)
+    arbQueueBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.amber, COLORS.accent, COLORS.amber, COLORS.accent)
+    arbQueueBtn.onEnterTooltip = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
+        GameTooltip:SetText(Tr("Ouvrir la file de conversion", "Open Essence Convert Queue"), 0.96, 0.62, 0.04)
+        GameTooltip:AddLine(Tr("Bascule sur le sous-onglet « Convert. » pour convertir tes essences en masse à la molette (fonctionne même HV ouvert).", "Switches to the 'Convert' sub-tab to mass-convert your essences with the mouse wheel (works even with the AH open)."), 0.85, 0.85, 0.85, true)
+        GameTooltip:Show()
+    end
+    arbQueueBtn:SetScript("OnClick", function()
+        UI.sellSubTab = "CONVERT"
+        UI.sellScrollOffset = 0
+        if Selling then Selling:UpdateWheelBindings() end
+        UI:UpdateDEWheelPassThrough()
+        UI:UpdateSellFooter()
+        UI:RefreshSellingList()
+    end)
+    self.sellBannerQueueBtn = arbQueueBtn
+
+    -- Direct 1-click SecureActionButton on the banner (/use item:<id>, works with AH open!)
+    local arbConvBtn = CreateFrame("Button", "SalvageSniperBannerConvertBtn", arbBanner, SECURE_BACKDROP_TEMPLATE)
+    arbConvBtn:SetSize(112, 20)
+    arbConvBtn:SetPoint("RIGHT", arbQueueBtn, "LEFT", -4, 0)
+    ApplyDarkBackdrop(arbConvBtn, COLORS.accentFill, COLORS.accent)
+    arbConvBtn:RegisterForClicks("LeftButtonUp")
+    arbConvBtn:SetAttribute("type", "macro")
+    arbConvBtn:SetAttribute("macrotext", "")
+
+    local arbConvLbl = arbConvBtn:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    arbConvLbl:SetPoint("CENTER", 0, 0)
+    arbConvLbl:SetText(Tr("Convertir (0)", "Convert (0)"))
+    arbConvLbl:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+    arbConvBtn.label = arbConvLbl
+
+    arbConvBtn:SetScript("OnEnter", function(self)
+        self:SetBackdropColor(COLORS.accentHover[1], COLORS.accentHover[2], COLORS.accentHover[3], 1)
+        local target = Selling and Selling:GetFirstRecommendedConvertItem()
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
+        GameTooltip:SetText(Tr("Conversion rapide d'essence (1 clic)", "Quick Essence Convert (1 click)"), 0.64, 0.90, 0.21)
+        if target then
+            local actionStr = (target.action == "COMBINE")
+                and TrF("Combiner 3x %s -> 1x %s", "Combine 3x %s -> 1x %s", target.sourceName, target.targetName)
+                or TrF("Diviser 1x %s -> 3x %s", "Split 1x %s -> 3x %s", target.sourceName, target.targetName)
+            GameTooltip:AddLine(actionStr, 0.95, 0.96, 0.97, true)
+            GameTooltip:AddLine(TrF("Conversions restantes : x%d", "Remaining conversions: x%d", target.clicks or 0), 0.78, 0.81, 0.85)
+        end
+        GameTooltip:AddLine(Tr("Fonctionne même avec l'HV ouvert et sans bouger la souris (insensible aux addons de sacs).", "Works even with the AH open and without moving your mouse (immune to bag-addon shifting)."), 0.64, 0.90, 0.21, true)
+        GameTooltip:Show()
+    end)
+    arbConvBtn:SetScript("OnLeave", function(self)
+        self:SetBackdropColor(COLORS.accentFill[1], COLORS.accentFill[2], COLORS.accentFill[3], 1)
+        GameTooltip:Hide()
+    end)
+    self.sellBannerConvertBtn = arbConvBtn
+
+    local arbText = arbBanner:CreateFontString(nil, "OVERLAY", FONT_SUB)
     arbText:SetPoint("LEFT", 8, 0)
-    arbText:SetPoint("RIGHT", -8, 0)
+    arbText:SetPoint("RIGHT", arbConvBtn, "LEFT", -6, 0)
     arbText:SetJustifyH("LEFT")
     if arbText.SetWordWrap then
         arbText:SetWordWrap(false)
@@ -229,10 +284,12 @@ function UI:BuildSellingTab(parent)
             return
         end
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText("Opportunités de conversion d'essences en sacs", 0.96, 0.62, 0.04)
+        GameTooltip:SetText(Tr("Opportunités de conversion d'essences en sacs", "Bag Essence Conversion Opportunities"), 0.96, 0.62, 0.04)
         for _, tip in ipairs(Selling.arbitrageTips) do
             GameTooltip:AddLine("• " .. tip.text, 0.95, 0.96, 0.97, true)
         end
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(Tr("Cliquez sur « Convertir » pour convertir 1 par 1, ou sur « File -> » pour utiliser la molette.", "Click 'Convert' to convert 1 by 1, or 'Queue ->' to scroll-wheel convert."), 0.64, 0.90, 0.21, true)
         GameTooltip:Show()
     end)
     arbBanner:SetScript("OnLeave", function()
@@ -415,9 +472,9 @@ function UI:BuildSellingTab(parent)
     self.sellWheelCheck = sellWheelCheck
 
     local sellWheelLblBtn = CreateFrame("Button", nil, sellWheelStrip)
-    sellWheelLblBtn:SetSize(184, 22)
+    sellWheelLblBtn:SetSize(222, 22)
     sellWheelLblBtn:SetPoint("LEFT", sellWheelCheck, "RIGHT", 6, 0)
-    local sellWheelLbl = self:BindText(sellWheelLblBtn:CreateFontString(nil, "OVERLAY", FONT_TEXT), "Poster / Annuler molette", "Wheel Post / Cancel")
+    local sellWheelLbl = self:BindText(sellWheelLblBtn:CreateFontString(nil, "OVERLAY", FONT_TEXT), "Poster / Annuler / Convertir molette", "Wheel Post / Cancel / Convert")
     sellWheelLbl:SetPoint("LEFT", 0, 0)
     sellWheelLbl:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
 
@@ -509,29 +566,56 @@ function UI:BuildSellingTab(parent)
     header:SetPoint("TOPLEFT", 0, 0)
     header:SetPoint("TOPRIGHT", 0, 0)
 
-    -- Segmented sub-view selector: En sacs (N) | En vente HV (N)
-    local bagsTabBtn = CreateFlatButton(header, 96, 20, "En sacs (0)")
+    -- Segmented sub-view selector: En sacs (N) | En vente (N) | Convert. (N)
+    local bagsTabBtn = CreateFlatButton(header, 86, 20, "En sacs (0)")
     bagsTabBtn:SetPoint("LEFT", 6, 0)
     bagsTabBtn:SetScript("OnClick", function()
         UI.sellSubTab = "BAGS"
         UI.sellScrollOffset = 0
+        if Selling then Selling:UpdateWheelBindings() end
+        UI:UpdateDEWheelPassThrough()
         UI:UpdateSellFooter()
         UI:RefreshSellingList()
     end)
     self.sellBagsSubBtn = bagsTabBtn
 
-    local ownedTabBtn = CreateFlatButton(header, 132, 20, "En vente HV (0)")
+    local ownedTabBtn = CreateFlatButton(header, 112, 20, "En vente (0)")
     ownedTabBtn:SetPoint("LEFT", bagsTabBtn, "RIGHT", 4, 0)
     ownedTabBtn:SetScript("OnClick", function()
         UI.sellSubTab = "OWNED"
         UI.sellScrollOffset = 0
-        if Selling then Selling:QueryOwnedAuctions() end
+        if Selling then
+            Selling:QueryOwnedAuctions()
+            Selling:UpdateWheelBindings()
+        end
+        UI:UpdateDEWheelPassThrough()
         UI:UpdateSellFooter()
         UI:RefreshSellingList()
     end)
     self.sellOwnedSubBtn = ownedTabBtn
 
-    local refBagBtn = self:BindText(CreateFlatButton(header, 72, 18, "Actualiser"), "Actualiser", "Refresh")
+    local convertTabBtn = CreateFlatButton(header, 96, 20, "Convert. (0)")
+    convertTabBtn:SetPoint("LEFT", ownedTabBtn, "RIGHT", 4, 0)
+    convertTabBtn.onEnterTooltip = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(Tr("File de conversion d'essences (3:1)", "Essence Conversion Queue (3:1)"), 0.96, 0.62, 0.04)
+        GameTooltip:AddLine(Tr("Convertis tes essences inférieures <-> supérieures à la molette ou en 1 clic, même avec l'HV ouvert et sans souci de déplacement dans les sacs.", "Convert lesser <-> greater essences with the mouse wheel or 1 click—works even with the AH open and immune to bag-addon shifting."), 0.85, 0.85, 0.85, true)
+        GameTooltip:Show()
+    end
+    convertTabBtn:SetScript("OnClick", function()
+        UI.sellSubTab = "CONVERT"
+        UI.sellScrollOffset = 0
+        if Selling then
+            Selling:ScanBags()
+            Selling:UpdateWheelBindings()
+        end
+        UI:UpdateDEWheelPassThrough()
+        UI:UpdateSellFooter()
+        UI:RefreshSellingList()
+    end)
+    self.sellConvertSubBtn = convertTabBtn
+
+    local refBagBtn = self:BindText(CreateFlatButton(header, 66, 18, "Actualiser"), "Actualiser", "Refresh")
     refBagBtn:SetPoint("RIGHT", -6, 0)
     refBagBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.muted)
     refBagBtn:SetScript("OnClick", function()
@@ -548,8 +632,8 @@ function UI:BuildSellingTab(parent)
         end
     end)
 
-    -- OWNED sub-tab header controls: Annuler undercut (N) + quick filter pills (Tous | UC | Vendus)
-    local cancelUCBtn = CreateFlatButton(header, 146, 20, Tr("Annuler undercut (0)", "Cancel undercut (0)"))
+    -- OWNED sub-tab header controls: Annuler UC (N) + quick filter pills (Tous | UC | Vendus)
+    local cancelUCBtn = CreateFlatButton(header, 108, 20, Tr("Annuler UC (0)", "Cancel UC (0)"))
     cancelUCBtn:SetPoint("RIGHT", refBagBtn, "LEFT", -4, 0)
     cancelUCBtn:SetStyle(COLORS.bg, COLORS.dangerFill, COLORS.border, COLORS.danger, COLORS.dim)
     cancelUCBtn.onEnterTooltip = function(self)
@@ -566,15 +650,15 @@ function UI:BuildSellingTab(parent)
     self.sellCancelUCBtn = cancelUCBtn
 
     local ownedFilterDefs = {
-        { id = "SOLD",     fr = "Vendus", en = "Sold", width = 54 },
-        { id = "UNDERCUT", fr = "UC",     en = "UC",   width = 34 },
-        { id = "ALL",      fr = "Tous",   en = "All",  width = 42 },
+        { id = "SOLD",     fr = "Vendus", en = "Sold", width = 46 },
+        { id = "UNDERCUT", fr = "UC",     en = "UC",   width = 28 },
+        { id = "ALL",      fr = "Tous",   en = "All",  width = 36 },
     }
     self.sellOwnedFilterButtons = {}
     local prevF = cancelUCBtn
     for idx, fDef in ipairs(ownedFilterDefs) do
         local fBtn = self:BindText(CreateFlatButton(header, fDef.width, 18, fDef.fr), fDef.fr, fDef.en)
-        fBtn:SetPoint("RIGHT", prevF, "LEFT", (idx == 1) and -6 or -3, 0)
+        fBtn:SetPoint("RIGHT", prevF, "LEFT", (idx == 1) and -5 or -3, 0)
         fBtn:SetScript("OnClick", function()
             if Selling then
                 Selling.ownedFilter = fDef.id
@@ -587,7 +671,26 @@ function UI:BuildSellingTab(parent)
         prevF = fBtn
     end
 
-    local uncheckBtn = self:BindText(CreateFlatButton(header, 50, 18, "Aucun"), "Aucun", "None")
+    -- CONVERT sub-tab header controls: Auto (Rentable) | Aucun
+    local convNoneBtn = self:BindText(CreateFlatButton(header, 48, 18, "Aucun"), "Aucun", "None")
+    convNoneBtn:SetPoint("RIGHT", refBagBtn, "LEFT", -4, 0)
+    convNoneBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
+    convNoneBtn:SetScript("OnClick", function()
+        if Selling then Selling:ApplyConvertQuickSelect("NONE") end
+    end)
+    convNoneBtn:Hide()
+    self.sellConvNoneBtn = convNoneBtn
+
+    local convAutoBtn = self:BindText(CreateFlatButton(header, 102, 18, "Auto (Rentable)"), "Auto (Rentable)", "Auto (Profitable)")
+    convAutoBtn:SetPoint("RIGHT", convNoneBtn, "LEFT", -4, 0)
+    convAutoBtn:SetStyle(COLORS.amberFill, COLORS.accentFill, COLORS.amber, COLORS.accent, COLORS.amber, COLORS.accent)
+    convAutoBtn:SetScript("OnClick", function()
+        if Selling then Selling:ApplyConvertQuickSelect("AUTO") end
+    end)
+    convAutoBtn:Hide()
+    self.sellConvAutoBtn = convAutoBtn
+
+    local uncheckBtn = self:BindText(CreateFlatButton(header, 46, 18, "Aucun"), "Aucun", "None")
     uncheckBtn:SetPoint("RIGHT", refBagBtn, "LEFT", -4, 0)
     uncheckBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
     uncheckBtn:SetScript("OnClick", function()
@@ -595,7 +698,7 @@ function UI:BuildSellingTab(parent)
     end)
     self.sellUncheckBtn = uncheckBtn
 
-    local checkBtn = self:BindText(CreateFlatButton(header, 44, 18, "Tout"), "Tout", "All")
+    local checkBtn = self:BindText(CreateFlatButton(header, 38, 18, "Tout"), "Tout", "All")
     checkBtn:SetPoint("RIGHT", uncheckBtn, "LEFT", -4, 0)
     checkBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.muted)
     checkBtn:SetScript("OnClick", function()
@@ -605,8 +708,8 @@ function UI:BuildSellingTab(parent)
 
     -- Discrete toggle: Infobulles prix HV (SalvageSniperDB.enableTooltip)
     local ttLblBtn = CreateFrame("Button", nil, header)
-    ttLblBtn:SetSize(104, 18)
-    ttLblBtn:SetPoint("RIGHT", checkBtn, "LEFT", -6, 0)
+    ttLblBtn:SetSize(92, 18)
+    ttLblBtn:SetPoint("RIGHT", checkBtn, "LEFT", -4, 0)
     local ttLbl = self:BindText(ttLblBtn:CreateFontString(nil, "OVERLAY", FONT_SUB), "Infobulles HV", "AH Tooltips")
     ttLbl:SetPoint("RIGHT", 0, 0)
     ttLbl:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
@@ -674,11 +777,29 @@ function UI:BuildSellingTab(parent)
     AddCol(ownedColBar, "Net (-5%)", "Net (-5%)", 454, 78, "RIGHT")
     AddCol(ownedColBar, "Action", "Action", 536, 62, "CENTER")
 
+    -- Column headers for "Convertir" (602px usable row width)
+    local convertColBar = CreateFrame("Frame", nil, panel)
+    convertColBar:SetHeight(18)
+    convertColBar:SetPoint("TOPLEFT", 4, -27)
+    convertColBar:SetPoint("TOPRIGHT", -14, -27)
+    convertColBar:Hide()
+    self.sellConvertColBar = convertColBar
+
+    AddCol(convertColBar, "Sel.", "Sel.", 2, 28, "CENTER")
+    AddCol(convertColBar, "Conversion d'essence", "Essence Conversion", 32, 260, "LEFT")
+    AddCol(convertColBar, "En sacs (Clics)", "In bags (Clicks)", 296, 114, "RIGHT")
+    AddCol(convertColBar, "Gain net (-5%)", "Net Gain (-5%)", 414, 110, "RIGHT")
+    AddCol(convertColBar, "Action", "Action", 528, 70, "CENTER")
+
     local listArea = CreateFrame("Frame", nil, panel)
     listArea:SetPoint("TOPLEFT", 4, -46)
     listArea:SetPoint("BOTTOMRIGHT", -14, 4)
     listArea:EnableMouseWheel(true)
     listArea:SetScript("OnMouseWheel", function(_, delta)
+        if UI.sellSubTab == "CONVERT" then
+            UI:ScrollSellingList(-delta)
+            return
+        end
         if Selling and Selling:IsWheelModeEligible() and Selling:IsWheelModifierPressed() then
             if UI.sellSubTab == "OWNED" then
                 Selling:CancelNextUndercut(true)
@@ -714,10 +835,163 @@ function UI:BuildSellingTab(parent)
 
     self.sellRows = {}
     self.ownedRows = {}
+    self.convertRows = {}
     for i = 1, 16 do
         self.sellRows[i] = self:CreateSellingRow(listArea, i)
         self.ownedRows[i] = self:CreateOwnedAuctionRow(listArea, i)
     end
+    for i = 1, 8 do
+        self.convertRows[i] = self:CreateConvertRow(listArea, i)
+    end
+end
+
+function UI:CreateConvertRow(parent, idx)
+    local row = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
+    row:SetHeight(SELL_ROW_HEIGHT)
+    row:SetPoint("TOPLEFT", 0, -((idx - 1) * SELL_ROW_HEIGHT))
+    row:SetPoint("TOPRIGHT", 0, -((idx - 1) * SELL_ROW_HEIGHT))
+    row:EnableMouse(true)
+    if row.SetBackdrop then
+        row:SetBackdrop(FLAT_BACKDROP)
+        row:SetBackdropColor(0, 0, 0, 0)
+        row:SetBackdropBorderColor(0, 0, 0, 0)
+    end
+
+    local bg = row:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    row.isAlt = (idx % 2 == 0)
+    if row.isAlt then
+        bg:SetColorTexture(COLORS.surfaceAlt[1], COLORS.surfaceAlt[2], COLORS.surfaceAlt[3], 0.55)
+    else
+        bg:SetColorTexture(0, 0, 0, 0)
+    end
+    row.bg = bg
+
+    local cb = CreateMinimalCheckbox(row, 15)
+    cb:SetPoint("LEFT", 8, 0)
+    cb:SetScript("OnClick", function()
+        if row.entry and Selling then
+            Selling:ToggleConvertChecked(row.entry)
+        end
+    end)
+    row.checkbox = cb
+
+    local srcIcon = row:CreateTexture(nil, "ARTWORK")
+    srcIcon:SetSize(18, 18)
+    srcIcon:SetPoint("LEFT", 32, 0)
+    srcIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    row.srcIcon = srcIcon
+
+    local arrowText = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    arrowText:SetPoint("LEFT", srcIcon, "RIGHT", 3, 0)
+    arrowText:SetText("->")
+    arrowText:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+
+    local dstIcon = row:CreateTexture(nil, "ARTWORK")
+    dstIcon:SetSize(18, 18)
+    dstIcon:SetPoint("LEFT", arrowText, "RIGHT", 3, 0)
+    dstIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    row.dstIcon = dstIcon
+
+    local nameText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    nameText:SetPoint("LEFT", dstIcon, "RIGHT", 7, 0)
+    nameText:SetWidth(202)
+    nameText:SetJustifyH("LEFT")
+    if nameText.SetWordWrap then
+        nameText:SetWordWrap(false)
+    end
+    row.nameText = nameText
+
+    local stockText = row:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    stockText:SetPoint("LEFT", 296, 0)
+    stockText:SetWidth(114)
+    stockText:SetJustifyH("RIGHT")
+    stockText:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+    row.stockText = stockText
+
+    local gainText = row:CreateFontString(nil, "OVERLAY", FONT_TEXT)
+    gainText:SetPoint("LEFT", 414, 0)
+    gainText:SetWidth(110)
+    gainText:SetJustifyH("RIGHT")
+    row.gainText = gainText
+
+    -- Direct-click Secure Convert Button (/use item:<sourceItemID>, works with AH open!)
+    local convBtn = CreateFrame("Button", nil, row, SECURE_BACKDROP_TEMPLATE)
+    convBtn:SetSize(68, 22)
+    convBtn:SetPoint("LEFT", 529, 0)
+    ApplyDarkBackdrop(convBtn, COLORS.amberFill, COLORS.amber)
+    convBtn:RegisterForClicks("LeftButtonUp")
+    convBtn:SetAttribute("type", "macro")
+    convBtn:SetAttribute("macrotext", "")
+
+    local convLbl = convBtn:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    convLbl:SetPoint("CENTER", 0, 0)
+    convLbl:SetText(Tr("Convertir", "Convert"))
+    convLbl:SetTextColor(COLORS.amber[1], COLORS.amber[2], COLORS.amber[3], 1)
+    convBtn.label = convLbl
+
+    convBtn:SetScript("OnEnter", function(self)
+        if row.entry and row.entry.isRecommended then
+            self:SetBackdropColor(COLORS.accentHover[1], COLORS.accentHover[2], COLORS.accentHover[3], 1)
+            self:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+        else
+            self:SetBackdropColor(COLORS.rowHover[1], COLORS.rowHover[2], COLORS.rowHover[3], 1)
+            self:SetBackdropBorderColor(COLORS.amber[1], COLORS.amber[2], COLORS.amber[3], 1)
+        end
+        if row.entry then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(Tr("Convertir 1x (clic sécurisé)", "Convert 1x (secure click)"), 0.64, 0.90, 0.21)
+            GameTooltip:AddLine(TrF("/use %s (fonctionne même HV ouvert)", "/use %s (works even with AH open)", row.entry.sourceName or ""), 0.85, 0.85, 0.85, true)
+            GameTooltip:Show()
+        end
+    end)
+    convBtn:SetScript("OnLeave", function(self)
+        if row.entry and row.entry.isRecommended then
+            self:SetBackdropColor(COLORS.accentFill[1], COLORS.accentFill[2], COLORS.accentFill[3], 1)
+            self:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+        else
+            self:SetBackdropColor(COLORS.bg[1], COLORS.bg[2], COLORS.bg[3], 1)
+            self:SetBackdropBorderColor(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+        end
+        GameTooltip:Hide()
+    end)
+    row.convBtn = convBtn
+
+    row:SetScript("OnEnter", function(self)
+        self.bg:SetColorTexture(COLORS.rowHover[1], COLORS.rowHover[2], COLORS.rowHover[3], 0.95)
+        if self.entry then
+            local e = self.entry
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            local title = (e.action == "COMBINE")
+                and TrF("Combiner : 3x %s -> 1x %s", "Combine: 3x %s -> 1x %s", e.sourceName, e.targetName)
+                or TrF("Diviser : 1x %s -> 3x %s", "Split: 1x %s -> 3x %s", e.sourceName, e.targetName)
+            GameTooltip:SetText(title, e.isRecommended and 0.64 or 0.96, e.isRecommended and 0.90 or 0.62, e.isRecommended and 0.21 or 0.04)
+            GameTooltip:AddDoubleLine(Tr("En sacs :", "In bags:"), string.format("%d (%s)", e.sourceCount or 0, TrF("%d clics", "%d clicks", e.clicks or 0)), 0.78, 0.81, 0.85, 1, 1, 1)
+            if e.hasPrices then
+                local c = (e.gainPerClick >= 0) and "|cffA3E635" or "|cffEF4444"
+                GameTooltip:AddDoubleLine(Tr("Gain net / conversion :", "Net gain / click:"), string.format("%s%s (%+.1f%%)|r", c, Data:FormatMoney(e.gainPerClick, true), e.gainPct or 0), 0.78, 0.81, 0.85, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Tr("Gain net total :", "Total net gain:"), c .. Data:FormatMoney(e.totalGain, true) .. "|r", 0.78, 0.81, 0.85, 1, 1, 1)
+            else
+                GameTooltip:AddLine(Tr("Scannez les prix HV pour calculer la rentabilité.", "Scan AH prices to calculate profitability."), 0.65, 0.69, 0.74, true)
+            end
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine(Tr("Cochez la ligne pour l'inclure dans la file molette (compatible HV ouvert).", "Check this row to include it in the mousewheel queue (works with AH open)."), 0.64, 0.90, 0.21, true)
+            GameTooltip:Show()
+        end
+    end)
+    row:SetScript("OnLeave", function(self)
+        if self.isConvertTarget then
+            self.bg:SetColorTexture(COLORS.amberFill[1], COLORS.amberFill[2], COLORS.amberFill[3], 0.65)
+        elseif self.isAlt then
+            self.bg:SetColorTexture(COLORS.surfaceAlt[1], COLORS.surfaceAlt[2], COLORS.surfaceAlt[3], 0.55)
+        else
+            self.bg:SetColorTexture(0, 0, 0, 0)
+        end
+        GameTooltip:Hide()
+    end)
+
+    row:Hide()
+    return row
 end
 
 function UI:CreateOwnedAuctionRow(parent, idx)
@@ -1135,7 +1409,14 @@ end
 
 function UI:ScrollSellingList(delta)
     if not Selling then return end
-    local total = (self.sellSubTab == "OWNED") and #Selling:GetFilteredOwnedListings() or #Selling.items
+    local total
+    if self.sellSubTab == "OWNED" then
+        total = #Selling:GetFilteredOwnedListings()
+    elseif self.sellSubTab == "CONVERT" then
+        total = #Selling.convertItems
+    else
+        total = #Selling.items
+    end
     local visible = self:GetVisibleSellRowCount()
     local maxOffset = math.max(0, total - visible)
     self.sellScrollOffset = math.max(0, math.min(maxOffset, self.sellScrollOffset + delta))
@@ -1253,16 +1534,30 @@ function UI:UpdateSellFooter()
     end
 
     local isOwned = (self.sellSubTab == "OWNED")
+    local isConvert = (self.sellSubTab == "CONVERT")
     local ownedSummary = Selling and Selling:GetOwnedSummary() or nil
     local ucCount = ownedSummary and ownedSummary.undercutCount or 0
+    local convSummary = Selling and Selling:GetConvertSummary() or nil
+    local convClicks = convSummary and convSummary.checkedClicks or 0
 
     if InCombatLockdown and InCombatLockdown() then
         ApplyDarkBackdrop(self.sellWheelFooter, COLORS.surface, COLORS.danger)
         self.sellWheelFooter.dot:SetColorTexture(COLORS.danger[1], COLORS.danger[2], COLORS.danger[3], 1)
         self.sellWheelFooter.text:SetTextColor(COLORS.danger[1], COLORS.danger[2], COLORS.danger[3], 1)
-        self.sellWheelFooter.text:SetText(Tr("Molette Vente suspendue en combat", "Selling Wheel suspended in combat"))
+        self.sellWheelFooter.text:SetText(isConvert and Tr("Molette Conversion suspendue en combat", "Conversion Wheel suspended in combat") or Tr("Molette Vente suspendue en combat", "Selling Wheel suspended in combat"))
     elseif Selling and Selling.wheelBindingsActive then
-        if isOwned then
+        if isConvert then
+            local col = (convClicks > 0) and COLORS.amber or COLORS.muted
+            local fill = (convClicks > 0) and COLORS.amberFill or COLORS.surface
+            ApplyDarkBackdrop(self.sellWheelFooter, fill, col)
+            self.sellWheelFooter.dot:SetColorTexture(col[1], col[2], col[3], 1)
+            self.sellWheelFooter.text:SetTextColor(col[1], col[2], col[3], 1)
+            if convClicks > 0 then
+                self.sellWheelFooter.text:SetText(TrF("Molette Conversion active : %s pour convertir (%d restant%s · fonctionne HV ouvert)", "Convert Wheel active: %s to convert (%d left · works with AH open)", modText, convClicks, convClicks > 1 and "s" or ""))
+            else
+                self.sellWheelFooter.text:SetText(Tr("Molette Conversion active — cochez une essence ci-dessus pour convertir", "Convert Wheel active — check an essence above to convert"))
+            end
+        elseif isOwned then
             local col = (ucCount > 0) and COLORS.danger or COLORS.accent
             local fill = (ucCount > 0) and COLORS.dangerFill or COLORS.accentFill
             ApplyDarkBackdrop(self.sellWheelFooter, fill, col)
@@ -1275,7 +1570,7 @@ function UI:UpdateSellFooter()
             self.sellWheelFooter.text:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
             self.sellWheelFooter.text:SetText(Tr("Molette Vente active : ", "Selling Wheel active: ") .. modText .. Tr(" pour poster le 1er composant coché", " to post top checked material"))
         end
-    elseif not Core:IsAHOpen() then
+    elseif (not isConvert) and (not Core:IsAHOpen()) then
         ApplyDarkBackdrop(self.sellWheelFooter, COLORS.surface, COLORS.border)
         self.sellWheelFooter.dot:SetColorTexture(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
         self.sellWheelFooter.text:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
@@ -1284,12 +1579,18 @@ function UI:UpdateSellFooter()
         ApplyDarkBackdrop(self.sellWheelFooter, COLORS.amberFill, COLORS.amber)
         self.sellWheelFooter.dot:SetColorTexture(COLORS.amber[1], COLORS.amber[2], COLORS.amber[3], 1)
         self.sellWheelFooter.text:SetTextColor(COLORS.amber[1], COLORS.amber[2], COLORS.amber[3], 1)
-        self.sellWheelFooter.text:SetText(isOwned and Tr("Molette prête : survolez cette fenêtre + Scroll pour annuler un undercut", "Wheel ready: hover this window + Scroll to cancel an undercut") or Tr("Molette Vente prête : survolez cette fenêtre + Scroll pour poster", "Selling Wheel ready: hover this window + Scroll to post"))
+        if isConvert then
+            self.sellWheelFooter.text:SetText(TrF("Molette Conversion prête : survolez cette fenêtre + Scroll (%d restants)", "Convert Wheel ready: hover this window + Scroll (%d left)", convClicks))
+        else
+            self.sellWheelFooter.text:SetText(isOwned and Tr("Molette prête : survolez cette fenêtre + Scroll pour annuler un undercut", "Wheel ready: hover this window + Scroll to cancel an undercut") or Tr("Molette Vente prête : survolez cette fenêtre + Scroll pour poster", "Selling Wheel ready: hover this window + Scroll to post"))
+        end
     else
         ApplyDarkBackdrop(self.sellWheelFooter, COLORS.surface, COLORS.border)
         self.sellWheelFooter.dot:SetColorTexture(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
         self.sellWheelFooter.text:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
-        self.sellWheelFooter.text:SetText((isOwned and Tr("Molette Annulation prête (", "Cancel Wheel ready (") or Tr("Molette Vente prête (", "Selling Wheel ready (")) .. modText .. ")")
+        local prefix = isConvert and Tr("Molette Conversion prête (", "Convert Wheel ready (")
+            or (isOwned and Tr("Molette Annulation prête (", "Cancel Wheel ready (") or Tr("Molette Vente prête (", "Selling Wheel ready ("))
+        self.sellWheelFooter.text:SetText(prefix .. modText .. ")")
     end
 end
 
@@ -1358,9 +1659,17 @@ function UI:RefreshSellingList()
     end
 
     -- 2. Show/hide Essence Arbitrage Synergy banner and anchor settingsBar dynamically
+    local convSummary = Selling:GetConvertSummary() or {}
+    local recClicks = convSummary.recommendedClicks or 0
+    local totalConvClicks = convSummary.totalClicks or 0
+
     if self.sellArbitrageBanner and self.sellSettingsBar then
         if #Selling.arbitrageTips > 0 then
             self.sellArbitrageBanner.text:SetText(Selling.arbitrageTips[1].text)
+            if self.sellBannerConvertBtn then
+                self.sellBannerConvertBtn.label:SetText(TrF("Convertir (x%d)", "Convert (x%d)", recClicks > 0 and recClicks or totalConvClicks))
+            end
+            Selling:UpdateConvertSecureTargets()
             self.sellArbitrageBanner:Show()
             self.sellSettingsBar:ClearAllPoints()
             self.sellSettingsBar:SetPoint("TOPLEFT", self.sellArbitrageBanner, "BOTTOMLEFT", 0, -5)
@@ -1375,20 +1684,41 @@ function UI:RefreshSellingList()
 
     -- 3. Sub-tab button visuals & header buttons
     local isOwnedView = (self.sellSubTab == "OWNED")
+    local isConvertView = (self.sellSubTab == "CONVERT")
     local ahOpen = Core:IsAHOpen()
     if self.sellBagsSubBtn and self.sellOwnedSubBtn then
         self.sellBagsSubBtn.label:SetText(TrF("En sacs (%d)", "In bags (%d)", #Selling.items))
         if undercutCount > 0 then
-            self.sellOwnedSubBtn.label:SetText(TrF("En vente (%d · |cffEF4444%d|r)", "Listed (%d · |cffEF4444%d|r)", ownedListings, undercutCount))
+            self.sellOwnedSubBtn.label:SetText(TrF("En vente (%d·|cffEF4444%d|r)", "Listed (%d·|cffEF4444%d|r)", ownedListings, undercutCount))
         else
-            self.sellOwnedSubBtn.label:SetText(TrF("En vente HV (%d)", "Listed AH (%d)", ownedListings))
+            self.sellOwnedSubBtn.label:SetText(TrF("En vente (%d)", "Listed (%d)", ownedListings))
         end
+        if self.sellConvertSubBtn then
+            if recClicks > 0 then
+                self.sellConvertSubBtn.label:SetText(TrF("Convert. (|cffF59E0B%d|r)", "Convert (|cffF59E0B%d|r)", recClicks))
+            elseif totalConvClicks > 0 then
+                self.sellConvertSubBtn.label:SetText(TrF("Convert. (%d)", "Convert (%d)", totalConvClicks))
+            else
+                self.sellConvertSubBtn.label:SetText(Tr("Convert.", "Convert"))
+            end
+        end
+
+        self.sellBagsSubBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
+        self.sellOwnedSubBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
+        if self.sellConvertSubBtn then
+            if recClicks > 0 and not isConvertView then
+                self.sellConvertSubBtn:SetStyle(COLORS.amberFill, COLORS.rowHover, COLORS.amber, COLORS.accent, COLORS.amber)
+            else
+                self.sellConvertSubBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
+            end
+        end
+
         if isOwnedView then
-            self.sellBagsSubBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
             self.sellOwnedSubBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+        elseif isConvertView and self.sellConvertSubBtn then
+            self.sellConvertSubBtn:SetStyle(COLORS.amberFill, COLORS.accentFill, COLORS.amber, COLORS.accent, COLORS.amber)
         else
             self.sellBagsSubBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
-            self.sellOwnedSubBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
         end
     end
 
@@ -1398,9 +1728,11 @@ function UI:RefreshSellingList()
             self.sellUncheckBtn:Hide()
             if self.sellTTLblBtn then self.sellTTLblBtn:Hide() end
             if self.sellTooltipCheck then self.sellTooltipCheck:Hide() end
+            if self.sellConvAutoBtn then self.sellConvAutoBtn:Hide() end
+            if self.sellConvNoneBtn then self.sellConvNoneBtn:Hide() end
             if self.sellCancelUCBtn then
                 self.sellCancelUCBtn:Show()
-                self.sellCancelUCBtn.label:SetText(TrF("Annuler undercut (%d)", "Cancel undercut (%d)", undercutCount))
+                self.sellCancelUCBtn.label:SetText(TrF("Annuler UC (%d)", "Cancel UC (%d)", undercutCount))
                 if ahOpen and undercutCount > 0 then
                     self.sellCancelUCBtn:SetStyle(COLORS.dangerFill, COLORS.dangerFill, COLORS.danger, COLORS.danger, COLORS.danger)
                 else
@@ -1422,12 +1754,27 @@ function UI:RefreshSellingList()
                     end
                 end
             end
+        elseif isConvertView then
+            self.sellCheckBtn:Hide()
+            self.sellUncheckBtn:Hide()
+            if self.sellTTLblBtn then self.sellTTLblBtn:Hide() end
+            if self.sellTooltipCheck then self.sellTooltipCheck:Hide() end
+            if self.sellCancelUCBtn then self.sellCancelUCBtn:Hide() end
+            if self.sellOwnedFilterButtons then
+                for _, fBtn in pairs(self.sellOwnedFilterButtons) do
+                    fBtn:Hide()
+                end
+            end
+            if self.sellConvAutoBtn then self.sellConvAutoBtn:Show() end
+            if self.sellConvNoneBtn then self.sellConvNoneBtn:Show() end
         else
             self.sellCheckBtn:Show()
             self.sellUncheckBtn:Show()
             if self.sellTTLblBtn then self.sellTTLblBtn:Show() end
             if self.sellTooltipCheck then self.sellTooltipCheck:Show() end
             if self.sellCancelUCBtn then self.sellCancelUCBtn:Hide() end
+            if self.sellConvAutoBtn then self.sellConvAutoBtn:Hide() end
+            if self.sellConvNoneBtn then self.sellConvNoneBtn:Hide() end
             if self.sellOwnedFilterButtons then
                 for _, fBtn in pairs(self.sellOwnedFilterButtons) do
                     fBtn:Hide()
@@ -1437,16 +1784,147 @@ function UI:RefreshSellingList()
     end
 
     if self.sellBagsColBar and self.sellOwnedColBar then
+        self.sellBagsColBar:Hide()
+        self.sellOwnedColBar:Hide()
+        if self.sellConvertColBar then self.sellConvertColBar:Hide() end
         if isOwnedView then
-            self.sellBagsColBar:Hide()
             self.sellOwnedColBar:Show()
+        elseif isConvertView and self.sellConvertColBar then
+            self.sellConvertColBar:Show()
         else
             self.sellBagsColBar:Show()
-            self.sellOwnedColBar:Hide()
         end
     end
 
     local visible = self:GetVisibleSellRowCount()
+
+    -- 4C. Render "Convertir" sub-view (Essence Conversion Queue)
+    if isConvertView then
+        for i = 1, #self.sellRows do
+            self.sellRows[i]:Hide()
+        end
+        for i = 1, #self.ownedRows do
+            self.ownedRows[i]:Hide()
+        end
+
+        local list = Selling.convertItems or {}
+        local total = #list
+        local maxOffset = math.max(0, total - visible)
+        if self.sellScrollOffset > maxOffset then
+            self.sellScrollOffset = maxOffset
+        end
+
+        if total == 0 then
+            self.sellEmptyText:SetText(Tr(
+                "Aucune essence convertible trouvée dans vos sacs.\nIl faut au moins 3 Essences inférieures (pour combiner) ou 1 Essence supérieure (pour diviser).",
+                "No convertible essences found in your bags.\nRequires at least 3 Lesser Essences (to combine) or 1 Greater Essence (to split)."
+            ))
+            self.sellEmptyText:Show()
+        else
+            self.sellEmptyText:Hide()
+        end
+
+        local firstTarget = Selling:GetFirstCheckedConvertItem()
+        local inCombat = (InCombatLockdown and InCombatLockdown()) and true or false
+
+        for i = 1, #self.convertRows do
+            local row = self.convertRows[i]
+            local dataIdx = self.sellScrollOffset + i
+            local entry = (i <= visible) and list[dataIdx] or nil
+
+            if entry then
+                row.entry = entry
+                row.isConvertTarget = (firstTarget ~= nil and entry == firstTarget)
+                row.checkbox:SetChecked(entry.checked)
+                row.srcIcon:SetTexture(entry.sourceTexture or "Interface\\Icons\\INV_Misc_QuestionMark")
+                row.dstIcon:SetTexture(entry.targetTexture or "Interface\\Icons\\INV_Misc_QuestionMark")
+
+                if entry.action == "COMBINE" then
+                    row.nameText:SetText(TrF(
+                        "|cffF3F4F63x Inf.|r %s |cff6B7280->|r |cffA3E6351x Sup.|r",
+                        "|cffF3F4F63x Lesser|r %s |cff6B7280->|r |cffA3E6351x Greater|r",
+                        entry.tierLabel or ""
+                    ))
+                else
+                    row.nameText:SetText(TrF(
+                        "|cffF3F4F61x Sup.|r %s |cff6B7280->|r |cffA3E6353x Inf.|r",
+                        "|cffF3F4F61x Greater|r %s |cff6B7280->|r |cffA3E6353x Lesser|r",
+                        entry.tierLabel or ""
+                    ))
+                end
+
+                row.stockText:SetText(TrF(
+                    "|cffF3F4F6%d|r |cff9CA3AF(x%d)|r",
+                    "|cffF3F4F6%d|r |cff9CA3AF(x%d)|r",
+                    entry.sourceCount or 0,
+                    entry.clicks or 0
+                ))
+
+                if not entry.hasPrices then
+                    row.gainText:SetText(Tr("|cff6B7280Prix HV ?|r", "|cff6B7280AH price?|r"))
+                elseif entry.isRecommended then
+                    row.gainText:SetText(string.format("|cffA3E635%s|r |cff9CA3AF(+%.0f%%)|r", Data:FormatMoney(entry.totalGain, true), entry.gainPct or 0))
+                elseif math.abs(entry.gainPct or 0) < 2 then
+                    row.gainText:SetText(Tr("|cff9CA3AFÉquivalent|r", "|cff9CA3AFEqual|r"))
+                else
+                    row.gainText:SetText("|cffEF4444" .. Data:FormatMoney(entry.totalGain, true) .. "|r")
+                end
+
+                if not inCombat then
+                    row.convBtn:SetAttribute("type", "macro")
+                    row.convBtn:SetAttribute("macrotext", Selling:BuildConvertMacroText(entry))
+                end
+                row.convBtn.label:SetText(Tr("Convertir", "Convert"))
+                if entry.isRecommended then
+                    row.convBtn:SetBackdropColor(COLORS.accentFill[1], COLORS.accentFill[2], COLORS.accentFill[3], 1)
+                    row.convBtn:SetBackdropBorderColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+                    row.convBtn.label:SetTextColor(COLORS.accent[1], COLORS.accent[2], COLORS.accent[3], 1)
+                else
+                    row.convBtn:SetBackdropColor(COLORS.bg[1], COLORS.bg[2], COLORS.bg[3], 1)
+                    row.convBtn:SetBackdropBorderColor(COLORS.border[1], COLORS.border[2], COLORS.border[3], 1)
+                    row.convBtn.label:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
+                end
+
+                if row.isConvertTarget then
+                    if row.SetBackdropBorderColor then
+                        row:SetBackdropBorderColor(COLORS.amber[1], COLORS.amber[2], COLORS.amber[3], 1)
+                    end
+                    row.bg:SetColorTexture(COLORS.amberFill[1], COLORS.amberFill[2], COLORS.amberFill[3], 0.65)
+                else
+                    if row.SetBackdropBorderColor then
+                        row:SetBackdropBorderColor(0, 0, 0, 0)
+                    end
+                    if row.isAlt then
+                        row.bg:SetColorTexture(COLORS.surfaceAlt[1], COLORS.surfaceAlt[2], COLORS.surfaceAlt[3], 0.55)
+                    else
+                        row.bg:SetColorTexture(0, 0, 0, 0)
+                    end
+                end
+
+                row:Show()
+            else
+                row.entry = nil
+                row.isConvertTarget = false
+                if row.SetBackdropBorderColor then
+                    row:SetBackdropBorderColor(0, 0, 0, 0)
+                end
+                if not inCombat then
+                    row.convBtn:SetAttribute("macrotext", "")
+                end
+                row:Hide()
+            end
+        end
+
+        if self.sellScrollThumb and self.sellScrollTrack then
+            self.sellScrollThumb:Hide()
+        end
+        return
+    end
+
+    -- Hide convertRows when rendering OWNED or BAGS
+    for i = 1, #(self.convertRows or {}) do
+        self.convertRows[i]:Hide()
+    end
 
     -- 4A. Render "En vente HV" sub-view (individual auctions: UNDERCUT -> OK -> SOLD)
     if isOwnedView then

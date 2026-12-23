@@ -110,10 +110,22 @@ Selling.recentlyCanceledIDs = {}   -- [auctionID] = GetTime() + 15 tombstone so 
 Selling.lastCancelAuctionID = nil
 Selling.pendingOwnedQueryAt = 0    -- Deferred retry timestamp when QueryOwnedAuctions hits AH throttle right after cancel
 Selling.arbitrageTips = {}         -- Array of actionable essence conversion tips for items in bags
+Selling.convertItems = {}          -- Array of convertible essence rows in bags (for Convert sub-tab & wheel)
+Selling.convertCheckedState = {}   -- [pairId..":"..action] = boolean
+Selling.convertSummary = {
+    recommendedClicks = 0,
+    checkedClicks = 0,
+    totalClicks = 0,
+    recommendedGain = 0,
+    checkedGain = 0,
+}
 Selling.postBtn = nil              -- SalvageSniperPostBtn
+Selling.convertBtn = nil           -- SalvageSniperConvertBtn (SecureActionButtonTemplate)
+Selling.pendingConvertTargetUpdate = false
 Selling.wheelOwner = nil           -- Dedicated owner frame for ClearOverrideBindings
 Selling.wheelBindingsActive = false
 Selling.wheelBoundModifier = nil
+Selling.wheelBoundTarget = nil
 Selling.pendingWheelClear = false
 Selling.sessionPostedCount = 0
 Selling.needsRescanOnCache = false
@@ -149,6 +161,79 @@ function Selling:InitPostButton()
     end)
     btn:Show()
     self.postBtn = btn
+    self:InitConvertButton()
+end
+
+--- Dedicated SecureActionButton for mousewheel essence conversion (/use item:<id>).
+--- Targets by itemID (immune to bag-addon layout shifts) and bypasses AH right-click hijack.
+function Selling:InitConvertButton()
+    if self.convertBtn then
+        return
+    end
+
+    local cbtn = CreateFrame("Button", "SalvageSniperConvertBtn", UIParent, "SecureActionButtonTemplate")
+    cbtn:SetSize(1, 1)
+    cbtn:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", -320, -320)
+    -- Register LeftButtonDown only so 1 wheel notch executes strictly 1 /use conversion
+    cbtn:RegisterForClicks("LeftButtonDown")
+    cbtn:SetAttribute("type", "macro")
+    cbtn:SetAttribute("macrotext", "")
+    cbtn:Show()
+    self.convertBtn = cbtn
+end
+
+function Selling:BuildConvertMacroText(entry)
+    if not entry or not entry.sourceItemID then
+        return ""
+    end
+    return "/use item:" .. tostring(entry.sourceItemID)
+end
+
+function Selling:GetFirstCheckedConvertItem()
+    for _, entry in ipairs(self.convertItems) do
+        if entry.checked and (entry.clicks or 0) > 0 then
+            return entry
+        end
+    end
+    return nil
+end
+
+function Selling:GetFirstRecommendedConvertItem()
+    for _, entry in ipairs(self.convertItems) do
+        if entry.isRecommended and (entry.clicks or 0) > 0 then
+            return entry
+        end
+    end
+    return self:GetFirstCheckedConvertItem()
+end
+
+function Selling:GetConvertSummary()
+    return self.convertSummary
+end
+
+--- Updates macrotext on SalvageSniperConvertBtn and the Selling banner quick-convert button.
+--- Strictly never mutates secure attributes during combat lockdown.
+function Selling:UpdateConvertSecureTargets()
+    self:InitConvertButton()
+
+    if InCombatLockdown and InCombatLockdown() then
+        self.pendingConvertTargetUpdate = true
+        return
+    end
+
+    self.pendingConvertTargetUpdate = false
+
+    local wheelTarget = self:GetFirstCheckedConvertItem()
+    if self.convertBtn then
+        self.convertBtn:SetAttribute("type", "macro")
+        self.convertBtn:SetAttribute("macrotext", wheelTarget and self:BuildConvertMacroText(wheelTarget) or "")
+    end
+
+    if NS.UI and NS.UI.sellBannerConvertBtn then
+        local bannerTarget = self:GetFirstRecommendedConvertItem()
+        NS.UI.sellBannerConvertBtn:SetAttribute("type", "macro")
+        NS.UI.sellBannerConvertBtn:SetAttribute("macrotext", bannerTarget and self:BuildConvertMacroText(bannerTarget) or "")
+    end
 end
 
 function Selling:IsWheelModifierPressed()
@@ -165,13 +250,15 @@ function Selling:IsWheelModeEligible()
     if not Core.db or not Core.db.settings or not Core.db.settings.sellWheelEnabled then
         return false
     end
-    if not Core:IsAHOpen() then
-        return false
-    end
     if not (NS.UI and NS.UI.mainFrame and NS.UI.mainFrame:IsShown()) then
         return false
     end
     if NS.UI.activeTab ~= "SELLING" then
+        return false
+    end
+    -- Essence conversion works both with the AH open AND away from the AH
+    local isConvertTab = (NS.UI.sellSubTab == "CONVERT")
+    if (not isConvertTab) and (not Core:IsAHOpen()) then
         return false
     end
     if InCombatLockdown and InCombatLockdown() then
@@ -203,10 +290,12 @@ function Selling:ClearWheelBindings()
     local wasActive = self.wheelBindingsActive
     self.wheelBindingsActive = false
     self.wheelBoundModifier = nil
+    self.wheelBoundTarget = nil
     if wasActive then
         Core:Debug("Raccourcis Vente molette désactivés (ClearOverrideBindings).")
     end
     if NS.UI then
+        NS.UI:UpdateDEWheelPassThrough()
         NS.UI:UpdateSellFooter()
         NS.UI:RefreshSellingList()
     end
@@ -214,6 +303,7 @@ end
 
 function Selling:UpdateWheelBindings()
     self:InitPostButton()
+    self:UpdateConvertSecureTargets()
 
     if InCombatLockdown and InCombatLockdown() then
         if self.wheelBindingsActive then
@@ -227,7 +317,9 @@ function Selling:UpdateWheelBindings()
 
     if self:ShouldWheelBeBoundNow() then
         local mod = Core.db.settings.sellWheelModifier or "CTRL"
-        if not self.wheelBindingsActive or self.wheelBoundModifier ~= mod then
+        local isConvertTab = (NS.UI and NS.UI.sellSubTab == "CONVERT")
+        local targetBtnName = isConvertTab and "SalvageSniperConvertBtn" or "SalvageSniperPostBtn"
+        if not self.wheelBindingsActive or self.wheelBoundModifier ~= mod or self.wheelBoundTarget ~= targetBtnName then
             if ClearOverrideBindings then
                 ClearOverrideBindings(self.wheelOwner)
             end
@@ -238,14 +330,16 @@ function Selling:UpdateWheelBindings()
                 prefix = "SHIFT-"
             end
             if SetOverrideBindingClick then
-                SetOverrideBindingClick(self.wheelOwner, true, prefix .. "MOUSEWHEELUP", "SalvageSniperPostBtn", "LeftButton")
-                SetOverrideBindingClick(self.wheelOwner, true, prefix .. "MOUSEWHEELDOWN", "SalvageSniperPostBtn", "LeftButton")
+                SetOverrideBindingClick(self.wheelOwner, true, prefix .. "MOUSEWHEELUP", targetBtnName, "LeftButton")
+                SetOverrideBindingClick(self.wheelOwner, true, prefix .. "MOUSEWHEELDOWN", targetBtnName, "LeftButton")
                 self.wheelBindingsActive = true
                 self.wheelBoundModifier = mod
+                self.wheelBoundTarget = targetBtnName
                 self.pendingWheelClear = false
-                Core:Debug("Raccourcis Vente molette activés : " .. prefix .. "MOUSEWHEELUP/DOWN -> SalvageSniperPostBtn")
+                Core:Debug("Raccourcis Vente molette activés : " .. prefix .. "MOUSEWHEELUP/DOWN -> " .. targetBtnName)
             end
             if NS.UI then
+                NS.UI:UpdateDEWheelPassThrough()
                 NS.UI:UpdateSellFooter()
                 NS.UI:RefreshSellingList()
             end
@@ -254,6 +348,7 @@ function Selling:UpdateWheelBindings()
         if self.wheelBindingsActive or self.pendingWheelClear then
             self:ClearWheelBindings()
         elseif NS.UI then
+            NS.UI:UpdateDEWheelPassThrough()
             NS.UI:UpdateSellFooter()
         end
     end
@@ -646,8 +741,200 @@ function Selling:ScanBags()
         return a.gain > b.gain
     end)
 
+    -- Build interactive Essence Conversion Queue (all convertible essences in bags)
+    self:BuildConvertQueue(grouped)
+    self:UpdateConvertSecureTargets()
+
     if NS.UI then
         NS.UI:UpdateTabLabels()
+        NS.UI:RefreshSellingList()
+    end
+end
+
+--- Builds the essence conversion queue from current bag stock & live AH arbitrage.
+--- Pre-checks profitable arbitrages by default and prevents COMBINE+SPLIT ping-pong on the same pair.
+function Selling:BuildConvertQueue(grouped)
+    local rows = {}
+    local activeKeys = {}
+    local recClicks, chkClicks, totClicks = 0, 0, 0
+    local recGain, chkGain = 0, 0
+
+    for _, pair in ipairs(Data.ESSENCE_PAIRS) do
+        local arb = Data:CalculateEssenceArbitrage(pair, Core.db.prices)
+        local lesserMat = Data.MATERIALS_BY_KEY[pair.lesserKey]
+        local greaterMat = Data.MATERIALS_BY_KEY[pair.greaterKey]
+        local lesserCount = (grouped[pair.lesserKey] and grouped[pair.lesserKey].totalCount) or 0
+        local greaterCount = (grouped[pair.greaterKey] and grouped[pair.greaterKey].totalCount) or 0
+        local tierLbl = Data:GetEssencePairLabel(pair)
+
+        local lesserTex = lesserMat and select(5, Data.GetItemInfoInstant(lesserMat.itemID)) or nil
+        local greaterTex = greaterMat and select(5, Data.GetItemInfoInstant(greaterMat.itemID)) or nil
+        local lesserName = Data:GetMaterialDisplayName(pair.lesserKey)
+        local greaterName = Data:GetMaterialDisplayName(pair.greaterKey)
+
+        local function PushOption(action, clicks, sourceCount, sourceMat, sourceName, sourceTex, targetMat, targetName, targetTex)
+            local rowKey = pair.id .. ":" .. action
+            local oppKey = pair.id .. ":" .. ((action == "COMBINE") and "SPLIT" or "COMBINE")
+            activeKeys[rowKey] = true
+
+            local isRecommended = (arb and arb.action == action and arb.netGain and arb.netGain > 0) and true or false
+            local gainPerClick = 0
+            local gainPct = 0
+            if arb and arb.greaterPrice and arb.threeLesser and arb.greaterPrice > 0 and arb.threeLesser > 0 then
+                if action == "COMBINE" then
+                    gainPerClick = math.floor(((arb.greaterPrice - arb.threeLesser) * Data.AH_TAX_MULTIPLIER) + 0.5)
+                    gainPct = ((arb.greaterPrice - arb.threeLesser) / arb.threeLesser) * 100
+                else
+                    gainPerClick = math.floor(((arb.threeLesser - arb.greaterPrice) * Data.AH_TAX_MULTIPLIER) + 0.5)
+                    gainPct = ((arb.threeLesser - arb.greaterPrice) / arb.greaterPrice) * 100
+                end
+            end
+            local totalGain = gainPerClick * clicks
+
+            local isChecked
+            if self.convertCheckedState[rowKey] ~= nil then
+                isChecked = self.convertCheckedState[rowKey]
+            else
+                isChecked = isRecommended
+                self.convertCheckedState[rowKey] = isChecked
+            end
+            -- Safety guard: never allow both COMBINE and SPLIT checked on the same essence tier
+            if isChecked and self.convertCheckedState[oppKey] then
+                if isRecommended then
+                    self.convertCheckedState[oppKey] = false
+                else
+                    isChecked = false
+                    self.convertCheckedState[rowKey] = false
+                end
+            end
+
+            totClicks = totClicks + clicks
+            if isRecommended then
+                recClicks = recClicks + clicks
+                recGain = recGain + totalGain
+            end
+            if isChecked then
+                chkClicks = chkClicks + clicks
+                chkGain = chkGain + totalGain
+            end
+
+            rows[#rows + 1] = {
+                rowKey = rowKey,
+                oppKey = oppKey,
+                pair = pair,
+                tierLabel = tierLbl,
+                action = action,
+                clicks = clicks,
+                sourceCount = sourceCount,
+                sourceKey = sourceMat.key,
+                sourceItemID = sourceMat.itemID,
+                sourceName = sourceName,
+                sourceTexture = sourceTex,
+                targetKey = targetMat.key,
+                targetItemID = targetMat.itemID,
+                targetName = targetName,
+                targetTexture = targetTex,
+                isRecommended = isRecommended,
+                gainPerClick = gainPerClick,
+                gainPct = gainPct,
+                totalGain = totalGain,
+                hasPrices = (arb and arb.action ~= "MISSING") and true or false,
+                checked = isChecked,
+            }
+        end
+
+        if lesserMat and greaterMat and lesserCount >= 3 then
+            PushOption("COMBINE", math.floor(lesserCount / 3), lesserCount, lesserMat, lesserName, lesserTex, greaterMat, greaterName, greaterTex)
+        end
+        if lesserMat and greaterMat and greaterCount >= 1 then
+            PushOption("SPLIT", greaterCount, greaterCount, greaterMat, greaterName, greaterTex, lesserMat, lesserName, lesserTex)
+        end
+    end
+
+    -- Prune stale checked keys for essences no longer in bags
+    for k in pairs(self.convertCheckedState) do
+        if not activeKeys[k] then
+            self.convertCheckedState[k] = nil
+        end
+    end
+
+    table.sort(rows, function(a, b)
+        if a.checked ~= b.checked then
+            return a.checked
+        end
+        if a.isRecommended ~= b.isRecommended then
+            return a.isRecommended
+        end
+        if a.totalGain ~= b.totalGain then
+            return a.totalGain > b.totalGain
+        end
+        return a.clicks > b.clicks
+    end)
+
+    self.convertItems = rows
+    self.convertSummary = {
+        recommendedClicks = recClicks,
+        checkedClicks = chkClicks,
+        totalClicks = totClicks,
+        recommendedGain = recGain,
+        checkedGain = chkGain,
+    }
+end
+
+function Selling:ToggleConvertChecked(entry)
+    if not entry then
+        return
+    end
+    local nextState = not entry.checked
+    entry.checked = nextState
+    self.convertCheckedState[entry.rowKey] = nextState
+
+    -- Prevent COMBINE + SPLIT ping-pong on the exact same essence tier
+    if nextState and entry.oppKey then
+        self.convertCheckedState[entry.oppKey] = false
+        for _, other in ipairs(self.convertItems) do
+            if other.rowKey == entry.oppKey then
+                other.checked = false
+            end
+        end
+    end
+
+    -- Recompute checked summary counts
+    local chkClicks, chkGain = 0, 0
+    for _, item in ipairs(self.convertItems) do
+        if item.checked then
+            chkClicks = chkClicks + (item.clicks or 0)
+            chkGain = chkGain + (item.totalGain or 0)
+        end
+    end
+    self.convertSummary.checkedClicks = chkClicks
+    self.convertSummary.checkedGain = chkGain
+
+    self:UpdateConvertSecureTargets()
+    if NS.UI then
+        NS.UI:UpdateSellFooter()
+        NS.UI:RefreshSellingList()
+    end
+end
+
+--- Quick-select for Convert sub-tab: "AUTO" (profitable arbitrages only) or "NONE".
+function Selling:ApplyConvertQuickSelect(mode)
+    local chkClicks, chkGain = 0, 0
+    for _, entry in ipairs(self.convertItems) do
+        local state = (mode == "AUTO") and (entry.isRecommended and true or false) or false
+        entry.checked = state
+        self.convertCheckedState[entry.rowKey] = state
+        if state then
+            chkClicks = chkClicks + (entry.clicks or 0)
+            chkGain = chkGain + (entry.totalGain or 0)
+        end
+    end
+    self.convertSummary.checkedClicks = chkClicks
+    self.convertSummary.checkedGain = chkGain
+
+    self:UpdateConvertSecureTargets()
+    if NS.UI then
+        NS.UI:UpdateSellFooter()
         NS.UI:RefreshSellingList()
     end
 end
@@ -1851,7 +2138,8 @@ function Selling:OnAuctionHouseClosed()
     self.depthQueue = {}
     self.depthInFlightItemID = nil
     self.depthSentAt = 0
-    self:ClearWheelBindings()
+    -- Re-evaluate wheel bindings: clears BAGS/OWNED wheel, keeps CONVERT wheel active away from AH
+    self:UpdateWheelBindings()
     if NS.UI then
         NS.UI:RefreshSellingList()
         NS.UI:UpdateSellFooter()
@@ -1879,7 +2167,19 @@ function Selling:OnEnterCombat()
 end
 
 function Selling:OnLeaveCombat()
+    if self.pendingConvertTargetUpdate then
+        self:UpdateConvertSecureTargets()
+    end
     self:UpdateWheelBindings()
+    if NS.UI then
+        NS.UI:RefreshSellingList()
+    end
+end
+
+function Selling:OnModifierStateChanged()
+    if NS.UI and NS.UI.activeTab == "SELLING" and NS.UI.sellSubTab == "CONVERT" then
+        NS.UI:UpdateDEWheelPassThrough()
+    end
 end
 
 function Selling:OnItemInfoReceived()

@@ -1359,12 +1359,13 @@ function UI:SelectTab(tabId)
             Selling:ScanBags()
             Selling:QueryOwnedAuctions()
             Selling:UpdateWheelBindings()
-            -- If bags have 0 mats but player has active or sold AH auctions, show "En vente HV" automatically
+            -- If bags have 0 mats (and user isn't on Convert) but player has active or sold AH auctions, show "En vente HV" automatically
             local bagUnits = Selling:GetFinancialSummary()
             local owned = Selling:GetOwnedSummary()
-            if bagUnits == 0 and owned and ((owned.totalListings or 0) > 0 or (owned.soldCount or 0) > 0) then
+            if self.sellSubTab ~= "CONVERT" and bagUnits == 0 and owned and ((owned.totalListings or 0) > 0 or (owned.soldCount or 0) > 0) then
                 self.sellSubTab = "OWNED"
             end
+            Selling:UpdateWheelBindings()
         end
         self:UpdateSellControls()
         self:UpdateSellFooter()

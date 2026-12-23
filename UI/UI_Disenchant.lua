@@ -730,29 +730,45 @@ function UI:ScrollDisenchantList(delta)
     self:RefreshDisenchantList()
 end
 
---- Lets mousewheel events pass through to SetOverrideBindingClick (SalvageSniperDisenchantBtn)
---- whenever the user holds the configured modifier (or in Survol mode) on the Disenchantment tab.
+--- Lets mousewheel events pass through to SetOverrideBindingClick
+--- (SalvageSniperDisenchantBtn on Disenchant tab, SalvageSniperConvertBtn on Selling -> Convert)
+--- whenever the user holds the configured modifier (or in Hover/Free mode).
 function UI:UpdateDEWheelPassThrough()
     if not self.isInitialized or not self.mainFrame then
         return
     end
 
-    local passThrough = false
+    local dePassThrough = false
     if self.activeTab == "DISENCHANT" and Disenchant and Disenchant:IsWheelModeEligible() then
         local mod = Core.db.settings.deWheelModifier or "CTRL"
         if mod == "DIRECT" or mod == "NONE" then
-            passThrough = true
+            dePassThrough = true
         elseif mod == "CTRL" and IsControlKeyDown and IsControlKeyDown() then
-            passThrough = true
+            dePassThrough = true
         elseif mod == "SHIFT" and IsShiftKeyDown and IsShiftKeyDown() then
-            passThrough = true
+            dePassThrough = true
+        end
+    end
+
+    local convPassThrough = false
+    if self.activeTab == "SELLING" and self.sellSubTab == "CONVERT" and Selling and Selling:IsWheelModeEligible() then
+        local mod = Core.db.settings.sellWheelModifier or "CTRL"
+        if mod == "DIRECT" or mod == "NONE" then
+            convPassThrough = true
+        elseif mod == "CTRL" and IsControlKeyDown and IsControlKeyDown() then
+            convPassThrough = true
+        elseif mod == "SHIFT" and IsShiftKeyDown and IsShiftKeyDown() then
+            convPassThrough = true
         end
     end
 
     if self.deListArea then
-        self.deListArea:EnableMouseWheel(not passThrough)
+        self.deListArea:EnableMouseWheel(not dePassThrough)
     end
-    self.mainFrame:EnableMouseWheel(not passThrough)
+    if self.sellListArea then
+        self.sellListArea:EnableMouseWheel(not convPassThrough)
+    end
+    self.mainFrame:EnableMouseWheel(not (dePassThrough or convPassThrough))
 end
 
 function UI:UpdateDEControls()
