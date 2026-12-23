@@ -620,8 +620,9 @@ function AntiBait:OnCommoditySearchResultsUpdated(eventItemID)
 
     -- Keep marketPrices & material prices fresh; if the live order book proved there is NO bait trap,
     -- update refPrice immediately so genuine market drops unlock in the Selling tab instead of looping!
+    -- Never overwrite faction material prices or history when scanning at a Neutral Goblin AH.
     local now = time()
-    if minPrice and minPrice > 0 then
+    if minPrice and minPrice > 0 and not Core:IsNeutralAH() then
         Core:RecordMaterialPrice(mat.key, minPrice, now, isVerifiedRealWall)
         if type(Core.db.marketPrices) ~= "table" then
             Core.db.marketPrices = {}

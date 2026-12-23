@@ -202,7 +202,8 @@ function UI:BuildSellingTab(parent)
     end
     refreshPricesBtn:SetScript("OnClick", function()
         if Selling then Selling:QueryOwnedAuctions() end
-        Scanner:StartMaterialScan()
+        local forceNeutral = (IsShiftKeyDown and IsShiftKeyDown()) and true or false
+        Scanner:StartMaterialScan(forceNeutral)
     end)
     self.sellRefreshPricesBtn = refreshPricesBtn
 

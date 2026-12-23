@@ -505,6 +505,16 @@ function Scanner:OnAuctionHouseShow()
     self:InitWheelBuyButton()
     self.pendingAutoMatScanAt = 0
 
+    if Core:IsNeutralAH() then
+        self:SetStatus(Tr("HV Neutre — Prix faction verrouillés (prêt à sniper)", "Neutral AH — Faction prices locked (ready to snipe)"), "", 0)
+        Core:Print(Tr(
+            "|cffF59E0BHV Neutre détecté :|r MAJ auto des composants ignorée pour protéger tes prix de faction. Le Sniper utilise tes prix de faction (-5% HV).",
+            "|cffF59E0BNeutral AH detected:|r Auto-scan skipped to protect your faction material prices. AH Sniper will evaluate Neutral gear against your cached faction prices (-5% AH)."
+        ))
+        self:NotifyStateChanged()
+        return
+    end
+
     local autoEnabled = Core.db and Core.db.settings and Core.db.settings.autoScanMatsOnAH
     local lastScan = (Core.db and Core.db.lastMaterialsScan) or 0
     local cooldown = Core.useModernAH and AUTO_SCAN_COOLDOWN_MODERN or AUTO_SCAN_COOLDOWN_LEGACY
@@ -2185,12 +2195,21 @@ end
 -- ============================================================================
 -- PUBLIC UNIFIED ENTRY POINTS (Work seamlessly on Modern & Legacy AH)
 -- ============================================================================
-function Scanner:StartMaterialScan()
+function Scanner:StartMaterialScan(forceNeutral)
     Core:EnsureDB()
     self.pendingAutoMatScanAt = 0
     if not Core:IsAHOpen() then
         Core:Print(Tr("|cffEF4444Ouvrez l'Hôtel des Ventes avant de scanner les composants.|r", "|cffEF4444Open the Auction House before scanning materials.|r"))
         self:SetStatus(Tr("Erreur : ouvrez l'HV d'abord", "Error: open the AH first"))
+        return
+    end
+
+    if Core:IsNeutralAH() and not forceNeutral then
+        Core:Print(Tr(
+            "|cffF59E0BHV Neutre :|r scan des composants bloqué pour ne pas écraser tes prix de faction. Maintiens |cffF3F4F6Shift + Clic|r sur « HV Neutre » pour forcer un scan.",
+            "|cffF59E0BNeutral AH:|r material scan blocked to protect your faction AH prices. Hold |cffF3F4F6Shift + Click|r on 'Neutral AH' if you really want to force a scan."
+        ))
+        self:SetStatus(Tr("HV Neutre — Prix faction verrouillés (Shift+Clic pour forcer)", "Neutral AH — Faction prices locked (Shift+Click to force)"))
         return
     end
 
@@ -2903,10 +2922,10 @@ ticker:SetScript("OnUpdate", function(_, elapsed)
 
     local now = GetTime()
 
-    -- -1. Deferred automatic material price refresh right after AH opens
+    -- -1. Deferred automatic material price refresh right after AH opens (never at Neutral AH)
     if Scanner.pendingAutoMatScanAt and Scanner.pendingAutoMatScanAt > 0 and now >= Scanner.pendingAutoMatScanAt then
         Scanner.pendingAutoMatScanAt = 0
-        if Scanner.mode == "IDLE" and Core.db and Core.db.settings and Core.db.settings.autoScanMatsOnAH then
+        if (not Core:IsNeutralAH()) and Scanner.mode == "IDLE" and Core.db and Core.db.settings and Core.db.settings.autoScanMatsOnAH then
             Scanner:StartMaterialScan()
         end
         return

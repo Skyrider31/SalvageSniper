@@ -46,15 +46,23 @@ function UI:BuildActionBar(parent)
     scanBtn:SetPoint("TOPLEFT", 0, 0)
     scanBtn.onEnterTooltip = function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
-        GameTooltip:SetText(TrF("Scanner les %d composants", "Scan all %d materials", #Data.MATERIALS), 0.64, 0.90, 0.21)
-        GameTooltip:AddLine(Tr("Récupère le prix unitaire minimum en achat immédiat à l'HV (poussières, éclats, essences inférieures & supérieures).", "Fetches the lowest AH buyout unit price for dusts, shards, lesser & greater essences."), 0.8, 0.8, 0.8, true)
+        if Core:IsNeutralAH() then
+            GameTooltip:SetText(Tr("HV Neutre — Prix faction verrouillés", "Neutral AH — Faction Prices Locked"), 0.96, 0.62, 0.04)
+            GameTooltip:AddLine(Tr("Le scan automatique et manuel des composants est bloqué à l'HV Neutre (Baie-du-Butin / Gadgetzan / Long-Guet) pour ne pas écraser tes prix ni polluer ton historique de faction.", "Automatic and manual material scans are blocked at the Neutral AH (Booty Bay / Gadgetzan / Everlook) so your faction prices and price history stay clean."), 0.85, 0.85, 0.85, true)
+            GameTooltip:AddLine(Tr("Le Sniper évalue automatiquement les objets neutres avec tes prix de faction (-5% HV).", "AH Sniper evaluates Neutral gear directly against your cached faction AH prices (-5% AH)."), 0.64, 0.90, 0.21, true)
+            GameTooltip:AddLine(Tr("Shift + Clic : forcer quand même un scan des prix neutres (sans polluer l'historique).", "Shift + Click: force a Neutral material scan anyway (without polluting price history)."), 0.65, 0.69, 0.74, true)
+        else
+            GameTooltip:SetText(TrF("Scanner les %d composants", "Scan all %d materials", #Data.MATERIALS), 0.64, 0.90, 0.21)
+            GameTooltip:AddLine(Tr("Récupère le prix unitaire minimum en achat immédiat à l'HV (poussières, éclats, essences inférieures & supérieures).", "Fetches the lowest AH buyout unit price for dusts, shards, lesser & greater essences."), 0.8, 0.8, 0.8, true)
+        end
         GameTooltip:Show()
     end
     scanBtn:SetScript("OnClick", function()
         if Scanner.mode == "MATERIALS" then
             Scanner:StopAll(Tr("Scan composants annulé", "Material scan canceled"))
         else
-            Scanner:StartMaterialScan()
+            local forceNeutral = (IsShiftKeyDown and IsShiftKeyDown()) and true or false
+            Scanner:StartMaterialScan(forceNeutral)
         end
     end)
     self.scanBtn = scanBtn

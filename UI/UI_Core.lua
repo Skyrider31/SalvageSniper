@@ -1534,10 +1534,13 @@ function UI:UpdateControls()
         return
     end
 
-    -- MAJ Compos button
+    -- MAJ Compos button (turns amber "HV Neutre" when at a Neutral Goblin AH to confirm faction prices are locked)
     if Scanner.mode == "MATERIALS" then
         self.scanBtn.label:SetText(Tr("Stop MAJ...", "Stop Scan..."))
         self.scanBtn:SetStyle(COLORS.amberFill, COLORS.dangerFill, COLORS.amber, COLORS.danger, COLORS.amber)
+    elseif Core:IsNeutralAH() then
+        self.scanBtn.label:SetText(Tr("HV Neutre", "Neutral AH"))
+        self.scanBtn:SetStyle(COLORS.amberFill, COLORS.amberFill, COLORS.amber, COLORS.amber, COLORS.amber)
     else
         self.scanBtn.label:SetText(Tr("MAJ Compos", "Scan Mats"))
         self.scanBtn:SetStyle(COLORS.surface, COLORS.rowHover, COLORS.border, COLORS.accent, COLORS.text)
@@ -1580,7 +1583,9 @@ function UI:UpdateControls()
 
     -- Auto-Scan materials on AH open pill
     if self.autoScanBtn then
-        if Core.db.settings.autoScanMatsOnAH then
+        if Core:IsNeutralAH() and Core.db.settings.autoScanMatsOnAH then
+            self.autoScanBtn:SetStyle(COLORS.amberFill, COLORS.rowHover, COLORS.amber, COLORS.accent, COLORS.amber)
+        elseif Core.db.settings.autoScanMatsOnAH then
             self.autoScanBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
         else
             self.autoScanBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.dim)

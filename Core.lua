@@ -10,6 +10,24 @@ NS.Core = Core
 _G.SalvageSniper = NS
 
 Core.isAHOpen = false
+Core.isNeutralAH = false
+Core.NEUTRAL_AH_NPC_IDS = {
+    [9856]  = true, -- Auctioneer O'reely (Booty Bay)
+    [15682] = true, -- Auctioneer Kresky (Booty Bay)
+    [15683] = true, -- Auctioneer Graves (Booty Bay)
+    [9858]  = true, -- Auctioneer Beardo (Gadgetzan)
+    [15684] = true, -- Auctioneer Blax Bottlerocket (Gadgetzan)
+    [15686] = true, -- Auctioneer Caliban (Gadgetzan)
+    [9859]  = true, -- Auctioneer Wabang (Everlook)
+}
+Core.NEUTRAL_AH_MAP_IDS = {
+    [1434] = true, -- Stranglethorn Vale (Classic)
+    [210]  = true, -- Cape of Stranglethorn (Modern)
+    [1446] = true, -- Tanaris (Classic)
+    [71]   = true, -- Tanaris (Modern)
+    [1452] = true, -- Winterspring (Classic)
+    [83]   = true, -- Winterspring (Modern)
+}
 Core.db = nil
 Core.charDB = nil
 Core.useModernAH = (type(C_AuctionHouse) == "table" and type(C_AuctionHouse.SendBrowseQuery) == "function")
@@ -41,6 +59,54 @@ function Core:IsAHOpen()
         return true
     end
     return self.isAHOpen and true or false
+end
+
+--- Detects whether the currently opened Auction House is a Neutral Goblin AH
+--- (Booty Bay / Gadgetzan / Everlook) via NPC ID, NPC faction, and zone map fallback.
+function Core:DetectNeutralAH()
+    -- 1. Direct Goblin Auctioneer NPC Creature ID check (100% locale-independent)
+    if UnitGUID then
+        local guid = UnitGUID("npc")
+        if type(guid) == "string" and guid ~= "" then
+            local npcID = tonumber(guid:match("Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)"))
+                or tonumber(select(6, strsplit("-", guid)))
+            if npcID and self.NEUTRAL_AH_NPC_IDS[npcID] then
+                self.isNeutralAH = true
+                return true
+            end
+        end
+    end
+
+    -- 2. NPC Faction check (Faction AH NPCs return "Alliance"/"Horde"; Neutral Goblins return nil/"Neutral")
+    if UnitExists and UnitExists("npc") and UnitFactionGroup then
+        local npcFaction = UnitFactionGroup("npc")
+        if npcFaction == "Alliance" or npcFaction == "Horde" then
+            self.isNeutralAH = false
+            return false
+        end
+        self.isNeutralAH = true
+        return true
+    end
+
+    -- 3. Zone Map ID fallback (none of Stranglethorn / Tanaris / Winterspring have a Faction AH)
+    if C_Map and C_Map.GetBestMapForUnit then
+        local mapID = C_Map.GetBestMapForUnit("player")
+        if mapID and self.NEUTRAL_AH_MAP_IDS[mapID] then
+            self.isNeutralAH = true
+            return true
+        end
+    end
+
+    self.isNeutralAH = false
+    return false
+end
+
+--- Returns true when the player is currently interacting with a Neutral Auction House.
+function Core:IsNeutralAH()
+    if not self:IsAHOpen() then
+        return false
+    end
+    return self.isNeutralAH and true or false
 end
 
 --- Ensures SavedVariables DB (account + per-character) is initialized even if invoked early.
@@ -913,8 +979,9 @@ function Core:RecordMaterialPrice(matKey, rawPrice, nowTs, verifiedMarketWall)
     }
 
     -- Record clean (non-bait, non-outlier) price point into lightweight 30-day & 24h hourly history
+    -- Never pollute faction price history when at a Neutral Goblin AH
     local isExtremeSpike = (refPrice > 0 and prevRef ~= nil and price > math.floor(refPrice * 2.50))
-    if not isLikelyBait and not isExtremeSpike then
+    if not isLikelyBait and not isExtremeSpike and not self:IsNeutralAH() then
         self:RecordPriceHistoryPoint(matKey, price, ts)
     end
 
@@ -3114,6 +3181,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     elseif event == "AUCTION_HOUSE_SHOW" then
         Core:EnsureDB()
         Core.isAHOpen = true
+        Core:DetectNeutralAH()
         Data:PreloadMaterials()
         if NS.UI then
             NS.UI:Initialize()
@@ -3131,6 +3199,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         end
     elseif event == "AUCTION_HOUSE_CLOSED" then
         Core.isAHOpen = false
+        Core.isNeutralAH = false
         if NS.Scanner then
             NS.Scanner:OnAuctionHouseClosed()
         end
