@@ -409,6 +409,7 @@ function Core:InitDB()
 
     local nowTs = time()
     local todayKey = self:GetDateKey(nowTs)
+    local dailyResetKey = self:GetDailyResetKey(nowTs)
     if type(cdb.deSession) ~= "table" then
         cdb.deSession = {
             disenchanted = 0,
@@ -422,6 +423,7 @@ function Core:InitDB()
             pendingCostQueue = {},
             startedAt = nowTs,
             lastActivityAt = nowTs,
+            lastDEAt = 0,
             dateKey = todayKey,
         }
     else
@@ -440,7 +442,49 @@ function Core:InitDB()
         end
         cdb.deSession.startedAt = cdb.deSession.startedAt or nowTs
         cdb.deSession.lastActivityAt = cdb.deSession.lastActivityAt or cdb.deSession.startedAt or nowTs
+        cdb.deSession.lastDEAt = cdb.deSession.lastDEAt or ((cdb.deSession.disenchanted > 0) and cdb.deSession.lastActivityAt or 0)
         cdb.deSession.dateKey = cdb.deSession.dateKey or self:GetDateKey(cdb.deSession.lastActivityAt)
+    end
+
+    if type(cdb.deDailySession) ~= "table" then
+        local seed = (cdb.deSession.disenchanted or 0) > 0
+            and (self:GetDailyResetKey(cdb.deSession.lastActivityAt or nowTs) == dailyResetKey)
+        local seedLoot = {}
+        if seed and type(cdb.deSession.loot) == "table" then
+            for k, v in pairs(cdb.deSession.loot) do
+                seedLoot[k] = v
+            end
+        end
+        cdb.deDailySession = {
+            disenchanted = seed and (cdb.deSession.disenchanted or 0) or 0,
+            loot = seedLoot,
+            expectedEV = seed and (cdb.deSession.expectedEV or 0) or 0,
+            npcValue = seed and (cdb.deSession.npcValue or 0) or 0,
+            spent = seed and (cdb.deSession.spent or 0) or 0,
+            boughtCount = seed and (cdb.deSession.boughtCount or 0) or 0,
+            matchedSpent = seed and (cdb.deSession.matchedSpent or 0) or 0,
+            matchedCount = seed and (cdb.deSession.matchedCount or 0) or 0,
+            batches = seed and 1 or 0,
+            startedAt = seed and (cdb.deSession.startedAt or nowTs) or nowTs,
+            lastActivityAt = seed and (cdb.deSession.lastActivityAt or nowTs) or nowTs,
+            dailyKey = dailyResetKey,
+        }
+    else
+        local ds = cdb.deDailySession
+        ds.disenchanted = ds.disenchanted or 0
+        if type(ds.loot) ~= "table" then
+            ds.loot = {}
+        end
+        ds.expectedEV = ds.expectedEV or 0
+        ds.npcValue = ds.npcValue or 0
+        ds.spent = ds.spent or 0
+        ds.boughtCount = ds.boughtCount or 0
+        ds.matchedSpent = ds.matchedSpent or 0
+        ds.matchedCount = ds.matchedCount or 0
+        ds.batches = ds.batches or 0
+        ds.startedAt = ds.startedAt or nowTs
+        ds.lastActivityAt = ds.lastActivityAt or ds.startedAt or nowTs
+        ds.dailyKey = ds.dailyKey or self:GetDailyResetKey(ds.lastActivityAt)
     end
 
     if type(cdb.history) ~= "table" then
@@ -1422,6 +1466,9 @@ function Core:CheckSalvagerSpellCast(unit, spellID)
     end
     if self:IsSalvagerPlacementSpell(spellID) then
         self:StartSalvagerTimer(self.SALVAGER_DURATION, Tr("posé", "placed"))
+        if NS.Disenchant and NS.Disenchant.OnSalvagerPlaced then
+            NS.Disenchant:OnSalvagerPlaced()
+        end
     end
 end
 
@@ -1430,6 +1477,9 @@ function Core:CheckSalvagerAura()
     local found, dur = self:ScanPlayerSalvagerAura()
     if found and self:GetSalvagerRemaining() <= 0 then
         self:StartSalvagerTimer(dur or self.SALVAGER_DURATION, Tr("buff détecté", "buff detected"))
+        if (not dur or dur >= (self.SALVAGER_DURATION - 60)) and NS.Disenchant and NS.Disenchant.OnSalvagerPlaced then
+            NS.Disenchant:OnSalvagerPlaced()
+        end
         return
     end
     if self:GetSalvagerEVMode() == "AUTO" then
@@ -1533,7 +1583,7 @@ function Core:RecordPurchase(deal)
     total.evTotal = (total.evTotal or 0) + ev
     total.profit = (total.profit or 0) + profit
 
-    -- Track material spend in active Disenchant batch (FIFO per bracket, auto-reset after 2h idle / new day)
+    -- Track material spend in active Disenchant batch & Daily (03h) session (FIFO per bracket)
     if NS.Disenchant and NS.Disenchant.CheckSessionAutoReset then
         NS.Disenchant:CheckSessionAutoReset(true)
     end
@@ -1554,6 +1604,12 @@ function Core:RecordPurchase(deal)
         q[#q + 1] = buyout
         while #q > 500 do
             table.remove(q, 1)
+        end
+        if type(cdb.deDailySession) == "table" then
+            cdb.deDailySession.spent = (cdb.deDailySession.spent or 0) + buyout
+            cdb.deDailySession.boughtCount = (cdb.deDailySession.boughtCount or 0) + 1
+            cdb.deDailySession.lastActivityAt = nowTs
+            cdb.deDailySession.dailyKey = self:GetDailyResetKey(nowTs)
         end
     end
 
@@ -1634,6 +1690,11 @@ local MAX_SESSION_POINTS = 100
 
 function Core:GetDateKey(ts)
     return date("%Y-%m-%d", ts or time())
+end
+
+--- Daily reset key rolling over at 03:00 AM local time (used by the Daily DE Session).
+function Core:GetDailyResetKey(ts)
+    return date("%Y-%m-%d", (ts or time()) - (3 * 3600))
 end
 
 function Core:GetShortDateLabel(ts)
@@ -2544,6 +2605,9 @@ function Core:ResetHistory(clearAllDays)
         net = 0,
         byMat = {},
     }
+    local existingQueue = (type(cdb.deSession) == "table" and type(cdb.deSession.pendingCostQueue) == "table" and not clearAllDays)
+        and cdb.deSession.pendingCostQueue or {}
+    local resetNow = time()
     cdb.deSession = {
         disenchanted = 0,
         loot = {},
@@ -2551,8 +2615,30 @@ function Core:ResetHistory(clearAllDays)
         npcValue = 0,
         spent = 0,
         boughtCount = 0,
-        startedAt = time(),
+        matchedSpent = 0,
+        matchedCount = 0,
+        pendingCostQueue = existingQueue,
+        startedAt = resetNow,
+        lastActivityAt = resetNow,
+        lastDEAt = 0,
+        dateKey = self:GetDateKey(resetNow),
     }
+    if clearAllDays then
+        cdb.deDailySession = {
+            disenchanted = 0,
+            loot = {},
+            expectedEV = 0,
+            npcValue = 0,
+            spent = 0,
+            boughtCount = 0,
+            matchedSpent = 0,
+            matchedCount = 0,
+            batches = 0,
+            startedAt = resetNow,
+            lastActivityAt = resetNow,
+            dailyKey = self:GetDailyResetKey(resetNow),
+        }
+    end
     if NS.Disenchant then
         NS.Disenchant.sessionDisenchanted = 0
         NS.Disenchant.activeDEItem = nil

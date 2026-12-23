@@ -653,9 +653,9 @@ if hooksecurefunc then
     end
 end
 
-local DE_SESSION_IDLE_RESET_SEC = 2 * 60 * 60 -- 2 hours inactivity auto-reset
+local DE_SALVAGER_IDLE_RESET_SEC = 15 * 60 -- 15 minutes DE inactivity auto-reset for Salvager session
 
-local function CreateFreshDESession(nowTs)
+local function CreateFreshDESession(nowTs, preserveQueue)
     local ts = nowTs or time()
     return {
         disenchanted = 0,
@@ -666,44 +666,153 @@ local function CreateFreshDESession(nowTs)
         boughtCount = 0,
         matchedSpent = 0,
         matchedCount = 0,
-        pendingCostQueue = {},
+        pendingCostQueue = (type(preserveQueue) == "table") and preserveQueue or {},
         startedAt = ts,
         lastActivityAt = ts,
+        lastDEAt = 0,
         dateKey = Core:GetDateKey(ts),
     }
 end
 
---- Automatically starts a clean DE batch if the previous one is from an earlier day
---- or has been idle for >= 2 hours (Dashboard history in cdb.history.days is never erased).
+local function CreateFreshDailyDESession(nowTs)
+    local ts = nowTs or time()
+    return {
+        disenchanted = 0,
+        loot = {},
+        expectedEV = 0,
+        npcValue = 0,
+        spent = 0,
+        boughtCount = 0,
+        matchedSpent = 0,
+        matchedCount = 0,
+        batches = 0,
+        startedAt = ts,
+        lastActivityAt = ts,
+        dailyKey = Core:GetDailyResetKey(ts),
+    }
+end
+
+function Disenchant:GetSessionView()
+    local v = Core.db and Core.db.settings and Core.db.settings.deSessionView
+    if v == "DAILY" then
+        return "DAILY"
+    end
+    return "SALVAGER"
+end
+
+function Disenchant:SetSessionView(viewMode)
+    Core:EnsureDB()
+    Core.db.settings.deSessionView = (viewMode == "DAILY") and "DAILY" or "SALVAGER"
+    if NS.UI then
+        NS.UI:UpdateDEStatus()
+        NS.UI:UpdateDESessionCard()
+        if #self.items == 0 then
+            NS.UI:RefreshDisenchantList()
+        end
+    end
+end
+
+--- Called when a new Arcane Salvager is placed: starts a fresh 15-min Salvager DE session
+--- while preserving pending Sniper FIFO purchase costs AND keeping the Daily (03:00) session intact.
+function Disenchant:OnSalvagerPlaced()
+    local nowTs = time()
+    if self.lastSalvagerResetAt and (nowTs - self.lastSalvagerResetAt) < 30 then
+        return false
+    end
+    self.lastSalvagerResetAt = nowTs
+
+    local cdb = Core:EnsureCharDB()
+    self:CheckSessionAutoReset(true)
+    local s = cdb.deSession
+    local d = cdb.deDailySession
+
+    if type(s) == "table" and (s.disenchanted or 0) > 0 then
+        cdb.deSession = CreateFreshDESession(nowTs, s.pendingCostQueue)
+        self.sessionDisenchanted = 0
+        self.activeDEItem = nil
+        self.deLootWindowUntil = 0
+        self.lastBagMatCounts = CountBagMaterials()
+        if type(d) == "table" then
+            d.batches = (d.batches or 0) + 1
+        end
+        Core:Print(Tr(
+            "Nouvelle session DE Salvateur démarrée (session Jour 03h conservée).",
+            "Started fresh Salvager DE session (Daily 3 AM session preserved)."
+        ))
+        if NS.UI then
+            NS.UI:UpdateDEStatus()
+            NS.UI:UpdateDESessionCard()
+            if #self.items == 0 then
+                NS.UI:RefreshDisenchantList()
+            end
+        end
+        return true
+    elseif type(s) == "table" then
+        s.startedAt = nowTs
+        s.lastActivityAt = nowTs
+        if type(d) == "table" and (d.batches or 0) == 0 then
+            d.batches = 1
+        end
+    end
+    return false
+end
+
+--- Automatically resets:
+---   1) Daily DE session strictly at 03:00 local time (Core:GetDailyResetKey)
+---   2) Salvager DE session after >= 15 min of DE inactivity (preserving pendingCostQueue so pre-bought items still match!)
 function Disenchant:CheckSessionAutoReset(silent)
     local cdb = Core:EnsureCharDB()
     local nowTs = time()
     local todayKey = Core:GetDateKey(nowTs)
+    local dailyKey = Core:GetDailyResetKey(nowTs)
+    local didReset = false
 
+    -- 1. Daily (03:00) session auto-reset
+    if type(cdb.deDailySession) ~= "table" then
+        cdb.deDailySession = CreateFreshDailyDESession(nowTs)
+    else
+        local ds = cdb.deDailySession
+        local dsHasData = ((ds.disenchanted or 0) > 0)
+            or ((ds.matchedCount or 0) > 0)
+            or ((ds.boughtCount or 0) > 0)
+        if ds.dailyKey ~= nil and ds.dailyKey ~= dailyKey then
+            cdb.deDailySession = CreateFreshDailyDESession(nowTs)
+            if dsHasData and not silent then
+                Core:Print(Tr(
+                    "Session DE du jour réinitialisée (reset quotidien 03h00 — historique Bilan conservé).",
+                    "Daily DE session reset (3:00 AM daily reset — Dashboard history preserved)."
+                ))
+            end
+            didReset = true
+        elseif not dsHasData then
+            ds.dailyKey = dailyKey
+            ds.lastActivityAt = ds.lastActivityAt or nowTs
+        end
+    end
+
+    -- 2. Salvager (15m) session auto-reset
     if type(cdb.deSession) ~= "table" then
         cdb.deSession = CreateFreshDESession(nowTs)
         self.sessionDisenchanted = 0
-        return false
+        return didReset
     end
 
     local s = cdb.deSession
-    local hasData = ((s.disenchanted or 0) > 0)
-        or ((s.boughtCount or 0) > 0)
-        or ((s.spent or 0) > 0)
-        or ((s.matchedCount or 0) > 0)
-
-    if not hasData then
+    local hasDE = ((s.disenchanted or 0) > 0) or ((s.matchedCount or 0) > 0)
+    if not hasDE then
         s.dateKey = todayKey
         s.lastActivityAt = s.lastActivityAt or nowTs
-        return false
+        return didReset
     end
 
-    local lastAct = s.lastActivityAt or s.startedAt or nowTs
-    local isNewDay = (s.dateKey ~= nil and s.dateKey ~= todayKey)
-    local isIdleExpired = ((nowTs - lastAct) >= DE_SESSION_IDLE_RESET_SEC)
+    local lastDE = (s.lastDEAt and s.lastDEAt > 0) and s.lastDEAt or s.lastActivityAt or s.startedAt or nowTs
+    local isNewDailyCycle = (Core:GetDailyResetKey(lastDE) ~= dailyKey)
+    local isIdleExpired = ((nowTs - lastDE) >= DE_SALVAGER_IDLE_RESET_SEC)
 
-    if isNewDay or isIdleExpired then
-        cdb.deSession = CreateFreshDESession(nowTs)
+    if isNewDailyCycle or isIdleExpired then
+        -- Preserve pendingCostQueue unless the whole day rolled over without fresh buys
+        local keepQueue = (not isNewDailyCycle) and s.pendingCostQueue or nil
+        cdb.deSession = CreateFreshDESession(nowTs, keepQueue)
         self.sessionDisenchanted = 0
         self.activeDEItem = nil
         self.deLootWindowUntil = 0
@@ -711,14 +820,14 @@ function Disenchant:CheckSessionAutoReset(silent)
         self.lastBagMatCounts = CountBagMaterials()
         if not silent then
             Core:Print(Tr(
-                "Nouveau lot DE démarré automatiquement (lot précédent > 2h / jour précédent — historique conservé dans Bilan).",
-                "Started a fresh DE batch automatically (previous batch > 2h idle / prior day — full history kept in Dashboard)."
+                "Nouvelle session DE Salvateur démarrée (inactif > 15 min — session Jour & Bilan conservés).",
+                "Started a fresh Salvager DE session (> 15m idle — Daily session & Dashboard preserved)."
             ))
         end
         return true
     end
 
-    return false
+    return didReset
 end
 
 function Disenchant:EnsureSessionDB()
@@ -734,7 +843,19 @@ function Disenchant:EnsureSessionDB()
     s.matchedSpent = s.matchedSpent or 0
     s.matchedCount = s.matchedCount or 0
     self.sessionDisenchanted = s.disenchanted or 0
-    return s
+
+    local d = cdb.deDailySession
+    if type(d) ~= "table" then
+        d = CreateFreshDailyDESession(time())
+        cdb.deDailySession = d
+    end
+    if type(d.loot) ~= "table" then
+        d.loot = {}
+    end
+    d.matchedSpent = d.matchedSpent or 0
+    d.matchedCount = d.matchedCount or 0
+    d.batches = d.batches or 0
+    return s, d
 end
 
 --- Detects enchanting materials gained in bags right after a Disenchant cast (catches
@@ -784,19 +905,22 @@ function Disenchant:CollectDELootDelta()
         end
     end
 
-    local s = self:EnsureSessionDB()
+    local s, d = self:EnsureSessionDB()
     local gainedAny = false
     local gainedDeltas = {}
     local gainedNetByMat = {}
     local gainedNet = 0
-    for matKey, d in pairs(deltas) do
-        if d > 0 then
-            s.loot[matKey] = (s.loot[matKey] or 0) + d
-            gainedDeltas[matKey] = d
+    for matKey, delta in pairs(deltas) do
+        if delta > 0 then
+            s.loot[matKey] = (s.loot[matKey] or 0) + delta
+            if d and d.loot then
+                d.loot[matKey] = (d.loot[matKey] or 0) + delta
+            end
+            gainedDeltas[matKey] = delta
             local unitP = Data:GetEffectiveMaterialPrice(matKey, Core.db.prices)
                 or Data:GetMaterialPrice(matKey, Core.db.prices)
                 or 0
-            local matNet = math.floor((unitP * d * Data.AH_TAX_MULTIPLIER) + 0.5)
+            local matNet = math.floor((unitP * delta * Data.AH_TAX_MULTIPLIER) + 0.5)
             gainedNetByMat[matKey] = matNet
             gainedNet = gainedNet + matNet
             gainedAny = true
@@ -804,7 +928,12 @@ function Disenchant:CollectDELootDelta()
     end
 
     if gainedAny then
-        s.lastActivityAt = time()
+        local nowTs = time()
+        s.lastActivityAt = nowTs
+        if d then
+            d.lastActivityAt = nowTs
+            d.dailyKey = Core:GetDailyResetKey(nowTs)
+        end
         if Core.RecordHistoryDELoot then
             Core:RecordHistoryDELoot(gainedDeltas, gainedNet, gainedNetByMat)
         end
@@ -819,15 +948,19 @@ function Disenchant:CollectDELootDelta()
 end
 
 --- Computes full Disenchant session summary valued at live AH prices (-5% AH cut).
-function Disenchant:GetSessionSummary()
-    local s = self:EnsureSessionDB()
+--- viewMode: "SALVAGER" (15m / Salvager placement) or "DAILY" (03:00 daily reset).
+function Disenchant:GetSessionSummary(viewMode)
+    local sSalv, sDaily = self:EnsureSessionDB()
+    local mode = (viewMode == "DAILY" or viewMode == "SALVAGER") and viewMode or self:GetSessionView()
+    local bucket = (mode == "DAILY") and sDaily or sSalv
+
     local totalUnits = 0
     local totalGross = 0
     local totalNet = 0
     local breakdown = {}
 
     for _, mat in ipairs(Data.MATERIALS) do
-        local qty = s.loot[mat.key] or 0
+        local qty = (bucket.loot and bucket.loot[mat.key]) or 0
         if qty > 0 then
             local unitPrice = Data:GetEffectiveMaterialPrice(mat.key, Core.db.prices)
                 or Data:GetMaterialPrice(mat.key, Core.db.prices)
@@ -855,17 +988,17 @@ function Disenchant:GetSessionSummary()
         return a.qty > b.qty
     end)
 
-    local spent = s.spent or 0
-    local boughtCount = s.boughtCount or 0
-    local disenchanted = s.disenchanted or 0
-    local expectedEV = s.expectedEV or 0
-    local npcValue = s.npcValue or 0
+    local spent = bucket.spent or 0
+    local boughtCount = bucket.boughtCount or 0
+    local disenchanted = bucket.disenchanted or 0
+    local expectedEV = bucket.expectedEV or 0
+    local npcValue = bucket.npcValue or 0
 
-    -- Count remaining Sniper purchases not yet disenchanted (FIFO queue)
+    -- Count remaining Sniper purchases not yet disenchanted (shared FIFO queue on sSalv)
     local pendingBuysCount = 0
     local pendingBuysCost = 0
-    if type(s.pendingCostQueue) == "table" then
-        for _, q in pairs(s.pendingCostQueue) do
+    if type(sSalv.pendingCostQueue) == "table" then
+        for _, q in pairs(sSalv.pendingCostQueue) do
             if type(q) == "table" then
                 for _, price in ipairs(q) do
                     if type(price) == "number" and price > 0 then
@@ -878,8 +1011,8 @@ function Disenchant:GetSessionSummary()
     end
 
     -- Cost strictly matched to ACTUALLY disenchanted items (never penalizes un-disenchanted stock!)
-    local matchedCount = s.matchedCount or 0
-    local matchedSpent = s.matchedSpent or 0
+    local matchedCount = bucket.matchedCount or 0
+    local matchedSpent = bucket.matchedSpent or 0
     if matchedCount == 0 and pendingBuysCount == 0 and spent > 0 and boughtCount > 0 and disenchanted > 0 then
         -- Smooth legacy fallback for a mid-batch session created before FIFO cost tracking
         matchedCount = math.min(disenchanted, boughtCount)
@@ -892,7 +1025,11 @@ function Disenchant:GetSessionSummary()
     local luckPct = (luckDelta ~= nil and expectedEV > 0) and ((luckDelta / expectedEV) * 100) or nil
 
     return {
+        viewMode = mode,
         disenchanted = disenchanted,
+        salvagerCount = sSalv.disenchanted or 0,
+        dailyCount = sDaily.disenchanted or 0,
+        batches = sDaily.batches or 0,
         boughtCount = boughtCount,
         spent = spent,
         matchedCount = matchedCount,
@@ -909,19 +1046,34 @@ function Disenchant:GetSessionSummary()
         profitVsNpc = totalNet - npcValue,
         luckDelta = luckDelta,
         luckPct = luckPct,
+        startedAt = bucket.startedAt or time(),
         breakdown = breakdown,
     }
 end
 
-function Disenchant:ResetSession()
+function Disenchant:ResetSession(viewMode)
     local cdb = Core:EnsureCharDB()
-    cdb.deSession = CreateFreshDESession(time())
-    self.sessionDisenchanted = 0
-    self.activeDEItem = nil
-    self.deLootWindowUntil = 0
-    self.pendingMailMats = {}
-    self.lastBagMatCounts = CountBagMaterials()
-    Core:Print(Tr("Nouveau lot DE démarré (l'historique Bilan reste conservé).", "New DE batch started (Dashboard history is preserved)."))
+    local mode = (viewMode == "DAILY" or viewMode == "SALVAGER") and viewMode or self:GetSessionView()
+    local nowTs = time()
+    if mode == "DAILY" then
+        cdb.deDailySession = CreateFreshDailyDESession(nowTs)
+        Core:Print(Tr(
+            "Session DE du jour (03h) réinitialisée (l'historique Bilan reste conservé).",
+            "Daily DE session (3 AM) reset (Dashboard history is preserved)."
+        ))
+    else
+        local keepQueue = (type(cdb.deSession) == "table") and cdb.deSession.pendingCostQueue or nil
+        cdb.deSession = CreateFreshDESession(nowTs, keepQueue)
+        self.sessionDisenchanted = 0
+        self.activeDEItem = nil
+        self.deLootWindowUntil = 0
+        self.pendingMailMats = {}
+        self.lastBagMatCounts = CountBagMaterials()
+        Core:Print(Tr(
+            "Nouvelle session DE Salvateur démarrée (session Jour & Bilan conservés).",
+            "New Salvager DE session started (Daily session & Dashboard history preserved)."
+        ))
+    end
     if NS.UI then
         NS.UI:UpdateDEStatus()
         NS.UI:UpdateDESessionCard()
@@ -1003,12 +1155,21 @@ function Disenchant:OnSpellcastSucceeded(unit, _, spellID)
     if spellID == DISENCHANT_SPELL_ID then
         self.isCasting = false
         self.deLootWindowUntil = GetTime() + 4.5
-        local s = self:EnsureSessionDB()
+        local s, d = self:EnsureSessionDB()
         local nowTs = time()
         s.disenchanted = (s.disenchanted or 0) + 1
         s.lastActivityAt = nowTs
+        s.lastDEAt = nowTs
         s.dateKey = Core:GetDateKey(nowTs)
         self.sessionDisenchanted = s.disenchanted
+        if d then
+            d.disenchanted = (d.disenchanted or 0) + 1
+            d.lastActivityAt = nowTs
+            d.dailyKey = Core:GetDailyResetKey(nowTs)
+            if (d.batches or 0) == 0 then
+                d.batches = 1
+            end
+        end
         local castEV = 0
         local castNPC = 0
         if self.activeDEItem then
@@ -1016,6 +1177,10 @@ function Disenchant:OnSpellcastSucceeded(unit, _, spellID)
             castNPC = self.activeDEItem.sellPrice or 0
             s.expectedEV = (s.expectedEV or 0) + castEV
             s.npcValue = (s.npcValue or 0) + castNPC
+            if d then
+                d.expectedEV = (d.expectedEV or 0) + castEV
+                d.npcValue = (d.npcValue or 0) + castNPC
+            end
 
             -- Pop exact FIFO purchase cost for this bracket so DE profit is accurate from item #1
             local bKey = self.activeDEItem.bracketId
@@ -1024,6 +1189,10 @@ function Disenchant:OnSpellcastSucceeded(unit, _, spellID)
                 if type(cost) == "number" and cost > 0 then
                     s.matchedSpent = (s.matchedSpent or 0) + cost
                     s.matchedCount = (s.matchedCount or 0) + 1
+                    if d then
+                        d.matchedSpent = (d.matchedSpent or 0) + cost
+                        d.matchedCount = (d.matchedCount or 0) + 1
+                    end
                 end
             end
 

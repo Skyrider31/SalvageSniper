@@ -32,6 +32,62 @@ local ApplyDarkBackdrop = UI.ApplyDarkBackdrop
 local CreateFlatButton = UI.CreateFlatButton
 local CreateMinimalCheckbox = UI.CreateMinimalCheckbox
 
+local function FormatMailCountdown(sec)
+    sec = math.max(0, math.floor((tonumber(sec) or 0) + 0.5))
+    if sec >= 3600 then
+        local h = math.floor(sec / 3600)
+        local m = math.floor((sec % 3600) / 60)
+        return string.format("%dh%02dm", h, m)
+    end
+    local m = math.floor(sec / 60)
+    local s = sec % 60
+    return string.format("%02d:%02d", m, s)
+end
+
+local function BuildSoldSummaryLine(owned)
+    local soldCount = owned and owned.soldCount or 0
+    if soldCount <= 0 then
+        return Tr("Vendu (boîte) : 0  ->  |cff6B7280", "Sold (mail): 0  ->  |cff6B7280") .. Data:FormatMoney(0) .. "|r"
+    end
+    local soldUnits = owned.soldUnits or 0
+    local soldNet = owned.soldNet or 0
+    local etaSuffix = ""
+    local eta = Selling and Selling:GetSoldDeliveryETA()
+    if eta then
+        if eta.allRem <= 0 then
+            etaSuffix = Tr("  ·  |cffA3E635tout prêt !|r", "  ·  |cffA3E635all ready!|r")
+        else
+            local clockStr = date and date("%H:%M", eta.allAt) or ""
+            local clockTag = (clockStr ~= "") and (" |cff6B7280(" .. clockStr .. ")|r") or ""
+            etaSuffix = TrF(
+                "  ·  tout dans |cffF3F4F6%s|r%s",
+                "  ·  all in |cffF3F4F6%s|r%s",
+                FormatMailCountdown(eta.allRem),
+                clockTag
+            )
+        end
+    end
+    return TrF(
+        "Vendu (boîte) : |cff60A5FA%d|r (%d u.)  ->  |cff60A5FA+%s|r nets%s",
+        "Sold (mail): |cff60A5FA%d|r (%d u.)  ->  |cff60A5FA+%s|r net%s",
+        soldCount,
+        soldUnits,
+        Data:FormatMoney(soldNet),
+        etaSuffix
+    )
+end
+
+local function FormatSoldRowCountdown(o)
+    if o and o.deliverAt and o.deliverAt > 0 then
+        local rem = math.max(0, o.deliverAt - time())
+        if rem <= 0 then
+            return Tr("|cffA3E635Prêt (Boîte)|r", "|cffA3E635Ready (Mail)|r")
+        end
+        return "|cff60A5FA" .. Tr("Boîte ", "Mail ") .. FormatMailCountdown(rem) .. "|r"
+    end
+    return "|cff60A5FA" .. ((o and o.timeLeftLabel) or Tr("En route", "In transit")) .. "|r"
+end
+
 -- ============================================================================
 -- TAB 3: Selling & Undercut Helper (Ventes)
 -- ============================================================================
@@ -88,6 +144,31 @@ function UI:BuildSellingTab(parent)
         GameTooltip:AddDoubleLine(Tr("Compos en sacs (-5% HV) :", "Materials in bags (-5% AH):"), Data:FormatMoney(checkedNet), 0.75, 0.78, 0.82, 1, 1, 1)
         GameTooltip:AddDoubleLine(Tr("Enchères actives HV (-5% HV) :", "Active AH listings (-5% AH):"), Data:FormatMoney(ownedNet), 0.75, 0.78, 0.82, 1, 1, 1)
         GameTooltip:AddDoubleLine(Tr("Vendu en route boîte (-5% HV) :", "Sold pending mail (-5% AH):"), Data:FormatMoney(soldNet), 0.38, 0.65, 0.98, 1, 1, 1)
+        local eta = Selling:GetSoldDeliveryETA()
+        if eta then
+            if eta.nextRem > 0 and eta.nextRem < eta.allRem then
+                local nextClock = date and date("%H:%M", eta.nextAt) or ""
+                GameTooltip:AddDoubleLine(
+                    Tr("  Prochaine livraison :", "  Next mail arrives:"),
+                    string.format("%s%s", FormatMailCountdown(eta.nextRem), nextClock ~= "" and (" (" .. nextClock .. ")") or ""),
+                    0.60, 0.65, 0.72, 0.85, 0.88, 0.92
+                )
+            end
+            if eta.allRem <= 0 then
+                GameTooltip:AddDoubleLine(
+                    Tr("  Tout récupérable :", "  All gold ready:"),
+                    Tr("|cffA3E635Tout prêt en boîte !|r", "|cffA3E635All ready in mailbox!|r"),
+                    0.60, 0.65, 0.72, 1, 1, 1
+                )
+            else
+                local allClock = date and date("%H:%M", eta.allAt) or ""
+                GameTooltip:AddDoubleLine(
+                    Tr("  Tout récupérable dans :", "  All gold ready in:"),
+                    string.format("|cff60A5FA%s|r%s", FormatMailCountdown(eta.allRem), allClock ~= "" and (" |cff9CA3AF(" .. allClock .. ")|r") or ""),
+                    0.60, 0.65, 0.72, 1, 1, 1
+                )
+            end
+        end
         GameTooltip:AddLine(" ")
         GameTooltip:AddDoubleLine(Tr("Or total estimé :", "Est. total gold:"), "|cffA3E635" .. Data:FormatMoney(grandTotal) .. "|r", 0.64, 0.90, 0.21, 1, 1, 1)
         GameTooltip:Show()
@@ -1259,17 +1340,7 @@ function UI:RefreshSellingList()
         end
     end
     if self.sellSoldLineText then
-        if soldCount > 0 then
-            self.sellSoldLineText:SetText(TrF(
-                "Vendu (boîte) : |cff60A5FA%d|r (%d u.)  ->  |cff60A5FA+%s|r nets",
-                "Sold (mail): |cff60A5FA%d|r (%d u.)  ->  |cff60A5FA+%s|r net",
-                soldCount,
-                soldUnits,
-                Data:FormatMoney(soldNet)
-            ))
-        else
-            self.sellSoldLineText:SetText(Tr("Vendu (boîte) : 0  ->  |cff6B7280", "Sold (mail): 0  ->  |cff6B7280") .. Data:FormatMoney(0) .. "|r")
-        end
+        self.sellSoldLineText:SetText(BuildSoldSummaryLine(owned))
     end
     if self.sellPocketText then
         self.sellPocketText:SetText(Tr("Sur vous : |cffF3F4F6", "On hand: |cffF3F4F6") .. Data:FormatMoney(pocketGold) .. "|r")
@@ -1425,7 +1496,7 @@ function UI:RefreshSellingList()
 
                 if o.isSold then
                     row.marketText:SetText(Tr("|cff4ADE80Vendu|r", "|cff4ADE80Sold|r"))
-                    row.timeText:SetText("|cff60A5FA" .. (o.timeLeftLabel or Tr("En route", "In transit")) .. "|r")
+                    row.timeText:SetText(FormatSoldRowCountdown(o))
                     row.netText:SetText("|cff60A5FA+" .. Data:FormatMoney(o.totalNet) .. "|r")
                     row.cancelBtn:Hide()
                     row.soldBadge:SetText(Tr("|cff4ADE80VENDU|r", "|cff4ADE80SOLD|r"))
@@ -1676,6 +1747,25 @@ function UI:RefreshSellingList()
             self.sellScrollThumb:Show()
         else
             self.sellScrollThumb:Hide()
+        end
+    end
+end
+
+--- Lightweight 1-second refresh for pending mailbox delivery countdowns (summary line + visible sold rows).
+function UI:UpdateSoldDeliveryCountdown()
+    if not self.isInitialized or not Selling then
+        return
+    end
+    local owned = Selling:GetOwnedSummary()
+    if self.sellSoldLineText then
+        self.sellSoldLineText:SetText(BuildSoldSummaryLine(owned))
+    end
+    if self.sellSubTab == "OWNED" and self.ownedRows then
+        for i = 1, #self.ownedRows do
+            local row = self.ownedRows[i]
+            if row and row:IsShown() and row.owned and row.owned.isSold and row.timeText then
+                row.timeText:SetText(FormatSoldRowCountdown(row.owned))
+            end
         end
     end
 end

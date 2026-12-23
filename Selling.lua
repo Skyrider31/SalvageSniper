@@ -1300,6 +1300,10 @@ end
 function Selling:RefreshOwnedMarketStatus(skipDepthQueue)
     Core:EnsureDB()
     local nowGt = GetTime()
+    local updatedAt = self.ownedStats.updatedAt or time()
+    if updatedAt <= 0 then
+        updatedAt = time()
+    end
     local totalListings = 0
     local totalUnits = 0
     local totalGross = 0
@@ -1310,6 +1314,8 @@ function Selling:RefreshOwnedMarketStatus(skipDepthQueue)
     local soldUnits = 0
     local soldGross = 0
     local soldNet = 0
+    local soldMinDeliverAt = nil
+    local soldMaxDeliverAt = nil
 
     for _, o in ipairs(self.ownedListings) do
         local cKey = GetCancelKey(o)
@@ -1324,6 +1330,19 @@ function Selling:RefreshOwnedMarketStatus(skipDepthQueue)
             soldUnits = soldUnits + (o.quantity or 0)
             soldGross = soldGross + (o.totalGross or 0)
             soldNet = soldNet + (o.totalNet or 0)
+            if o.deliverAt and o.deliverAt > 0 then
+                -- Keep previously computed exact delivery timestamp
+            elseif o.timeLeftSeconds and o.timeLeftSeconds > 0 then
+                o.deliverAt = updatedAt + math.floor(o.timeLeftSeconds + 0.5)
+            end
+            if o.deliverAt and o.deliverAt > 0 then
+                if not soldMinDeliverAt or o.deliverAt < soldMinDeliverAt then
+                    soldMinDeliverAt = o.deliverAt
+                end
+                if not soldMaxDeliverAt or o.deliverAt > soldMaxDeliverAt then
+                    soldMaxDeliverAt = o.deliverAt
+                end
+            end
         else
             local marketLow, marketQty, tiers, tiersTs, marketTs = GetMarketDataForOwned(o.itemID, o.matKey)
             local aheadQty, aheadCost, samePriceOtherQty, tierMin = ComputeUndercutDepth(tiers, o.unitPrice)
@@ -1353,7 +1372,6 @@ function Selling:RefreshOwnedMarketStatus(skipDepthQueue)
 
     SortOwnedListings(self.ownedListings)
 
-    local updatedAt = self.ownedStats.updatedAt or time()
     self.ownedStats = {
         totalListings = totalListings,
         totalUnits = totalUnits,
@@ -1365,6 +1383,8 @@ function Selling:RefreshOwnedMarketStatus(skipDepthQueue)
         soldUnits = soldUnits,
         soldGross = soldGross,
         soldNet = soldNet,
+        soldMinDeliverAt = soldMinDeliverAt,
+        soldMaxDeliverAt = soldMaxDeliverAt,
         updatedAt = updatedAt,
     }
 
@@ -1382,6 +1402,8 @@ function Selling:RefreshOwnedMarketStatus(skipDepthQueue)
         soldUnits = soldUnits,
         soldGross = soldGross,
         soldNet = soldNet,
+        soldMinDeliverAt = soldMinDeliverAt,
+        soldMaxDeliverAt = soldMaxDeliverAt,
         updatedAt = updatedAt,
     }
 
@@ -1414,9 +1436,47 @@ function Selling:LoadOwnedSnapshot()
             soldUnits = saved.soldUnits or 0,
             soldGross = saved.soldGross or 0,
             soldNet = saved.soldNet or 0,
+            soldMinDeliverAt = saved.soldMinDeliverAt,
+            soldMaxDeliverAt = saved.soldMaxDeliverAt,
             updatedAt = saved.updatedAt or 0,
         }
     end
+end
+
+--- Returns live mailbox delivery ETA across all pending sold auctions:
+--- { allRem, nextRem, allAt, nextAt } or nil when unavailable.
+function Selling:GetSoldDeliveryETA()
+    local owned = self:GetOwnedSummary()
+    if not owned or (owned.soldCount or 0) <= 0 then
+        return nil
+    end
+    local maxAt = owned.soldMaxDeliverAt
+    local minAt = owned.soldMinDeliverAt
+    if (not maxAt or maxAt <= 0) and self.ownedListings then
+        local baseTs = (owned.updatedAt and owned.updatedAt > 0) and owned.updatedAt or time()
+        for _, o in ipairs(self.ownedListings) do
+            if o.isSold then
+                local dAt = (o.deliverAt and o.deliverAt > 0) and o.deliverAt
+                    or (o.timeLeftSeconds and o.timeLeftSeconds > 0 and (baseTs + math.floor(o.timeLeftSeconds + 0.5)))
+                if dAt and dAt > 0 then
+                    if not minAt or dAt < minAt then minAt = dAt end
+                    if not maxAt or dAt > maxAt then maxAt = dAt end
+                end
+            end
+        end
+    end
+    if not maxAt or maxAt <= 0 then
+        return nil
+    end
+    local now = time()
+    local allRem = math.max(0, maxAt - now)
+    local nextRem = (minAt and minAt > 0) and math.max(0, minAt - now) or allRem
+    return {
+        allRem = allRem,
+        nextRem = nextRem,
+        allAt = maxAt,
+        nextAt = (minAt and minAt > 0) and minAt or maxAt,
+    }
 end
 
 --- Requests fresh owned auctions from the AH server when AH is open.
@@ -1829,10 +1889,11 @@ function Selling:OnItemInfoReceived()
     end
 end
 
--- Hover polling for "NONE" (window-hover only) sell wheel mode + undercut depth queue driver
+-- Hover polling for "NONE" (window-hover only) sell wheel mode + undercut depth queue + live sold mail ETA
 local sellHoverTicker = CreateFrame("Frame")
 local sellHoverAccum = 0
 local sellDepthAccum = 0
+local sellMailEtaAccum = 0
 
 sellHoverTicker:SetScript("OnUpdate", function(_, elapsed)
     if Core.useModernAH and Selling.pendingOwnedQueryAt and Selling.pendingOwnedQueryAt > 0 and Core:IsAHOpen() then
@@ -1854,11 +1915,21 @@ sellHoverTicker:SetScript("OnUpdate", function(_, elapsed)
         end
     end
 
-    if not (Core.db and Core.db.settings and Core.db.settings.sellWheelEnabled
-        and Core.db.settings.sellWheelModifier == "NONE") then
+    if NS.UI and NS.UI.mainFrame and NS.UI.mainFrame:IsShown() and NS.UI.activeTab == "SELLING" then
+        if (Selling.ownedStats and (Selling.ownedStats.soldCount or 0) > 0) and NS.UI.UpdateSoldDeliveryCountdown then
+            sellMailEtaAccum = sellMailEtaAccum + elapsed
+            if sellMailEtaAccum >= 1.0 then
+                sellMailEtaAccum = 0
+                NS.UI:UpdateSoldDeliveryCountdown()
+            end
+        end
+    else
+        sellMailEtaAccum = 0
         return
     end
-    if not (NS.UI and NS.UI.mainFrame and NS.UI.mainFrame:IsShown() and NS.UI.activeTab == "SELLING") then
+
+    if not (Core.db and Core.db.settings and Core.db.settings.sellWheelEnabled
+        and Core.db.settings.sellWheelModifier == "NONE") then
         return
     end
     sellHoverAccum = sellHoverAccum + elapsed

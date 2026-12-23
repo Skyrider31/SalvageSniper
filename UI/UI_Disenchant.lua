@@ -257,21 +257,89 @@ function UI:BuildDisenchantTab(parent)
     deFooter:Hide()
     self.deWheelFooter = deFooter
 
-    -- Disenchant Session Summary Card (Real Looted Mats Value vs Material Spend)
+    -- Disenchant Session Summary Card with Sub-Tabs: [ Salvateur (15m) ] [ Jour · 03h ]
     local sessCard = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
-    sessCard:SetHeight(54)
+    sessCard:SetHeight(78)
     sessCard:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -6)
     sessCard:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, -6)
     ApplyDarkBackdrop(sessCard, COLORS.surface, COLORS.border)
     sessCard:EnableMouse(true)
     self.deSessionCard = sessCard
 
+    -- Top sub-tab strip inside the session card
+    local sessTabBar = CreateFrame("Frame", nil, sessCard)
+    sessTabBar:SetHeight(24)
+    sessTabBar:SetPoint("TOPLEFT", 1, -1)
+    sessTabBar:SetPoint("TOPRIGHT", -1, -1)
+    local sessTabBg = sessTabBar:CreateTexture(nil, "BACKGROUND")
+    sessTabBg:SetAllPoints()
+    sessTabBg:SetColorTexture(COLORS.bg[1], COLORS.bg[2], COLORS.bg[3], 0.55)
+
+    local sessTabDiv = sessCard:CreateTexture(nil, "ARTWORK")
+    sessTabDiv:SetHeight(1)
+    sessTabDiv:SetPoint("TOPLEFT", 1, -25)
+    sessTabDiv:SetPoint("TOPRIGHT", -1, -25)
+    sessTabDiv:SetColorTexture(COLORS.border[1], COLORS.border[2], COLORS.border[3], 0.85)
+
+    local tabSalvBtn = CreateFlatButton(sessTabBar, 134, 18, Tr("Salvateur (15m)", "Salvager (15m)"))
+    tabSalvBtn:SetPoint("LEFT", 6, 0)
+    tabSalvBtn:SetScript("OnClick", function()
+        if Disenchant then Disenchant:SetSessionView("SALVAGER") end
+    end)
+    tabSalvBtn.onEnterTooltip = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(Tr("Session Salvateur (15 min / pose)", "Salvager Session (15m / deploy)"), 0.64, 0.90, 0.21)
+        GameTooltip:AddLine(Tr("Suit les gains de ton Salvateur en cours. Se réinitialise automatiquement quand tu poses un nouveau Salvateur arcanique ou après 15 min sans désenchantement (tout en conservant la file FIFO des objets achetés).", "Tracks gains for your current Arcane Salvager. Auto-resets whenever you deploy a new Salvager or after 15 min without disenchanting (while keeping your pre-bought Sniper FIFO queue)."), 0.82, 0.85, 0.90, true)
+        GameTooltip:Show()
+    end
+    self.deSessTabSalvBtn = tabSalvBtn
+
+    local tabDailyBtn = CreateFlatButton(sessTabBar, 126, 18, Tr("Jour · 03h", "Daily · 3 AM"))
+    tabDailyBtn:SetPoint("LEFT", tabSalvBtn, "RIGHT", 4, 0)
+    tabDailyBtn:SetScript("OnClick", function()
+        if Disenchant then Disenchant:SetSessionView("DAILY") end
+    end)
+    tabDailyBtn.onEnterTooltip = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(Tr("Session du Jour (reset à 03h00)", "Daily Session (resets at 3:00 AM)"), 0.64, 0.90, 0.21)
+        GameTooltip:AddLine(Tr("Cumule tous tes désenchantements et profits de la journée sur ce personnage, avec remise à zéro automatique chaque matin à 03h00 (heure locale).", "Accumulates all disenchants and profits for the day on this character, automatically resetting every morning at 3:00 AM local time."), 0.82, 0.85, 0.90, true)
+        GameTooltip:Show()
+    end
+    self.deSessTabDailyBtn = tabDailyBtn
+
+    local sessResetBtn = self:BindText(CreateFlatButton(sessTabBar, 66, 18, "Nouveau"), "Nouveau", "Reset")
+    sessResetBtn:SetPoint("RIGHT", -6, 0)
+    sessResetBtn:SetStyle(COLORS.bg, COLORS.dangerFill, COLORS.border, COLORS.danger, COLORS.muted)
+    sessResetBtn.onEnterTooltip = function(self)
+        local isDaily = Disenchant and (Disenchant:GetSessionView() == "DAILY")
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        if isDaily then
+            GameTooltip:SetText(Tr("Réinitialiser la session du Jour (03h)", "Reset Daily Session (3 AM)"), 0.94, 0.27, 0.27)
+            GameTooltip:AddLine(Tr("Remet à zéro le compteur journalier affiché ici. La session Salvateur et l'historique complet dans Bilan sont conservés.", "Resets today's DE summary shown here. Your current Salvager session and full Dashboard history are preserved."), 0.8, 0.8, 0.8, true)
+        else
+            GameTooltip:SetText(Tr("Démarrer une nouvelle session Salvateur (/ss resetde)", "Start a fresh Salvager session (/ss resetde)"), 0.94, 0.27, 0.27)
+            GameTooltip:AddLine(Tr("Remet à zéro la session Salvateur (auto-reset aussi à la pose d'un Salvateur ou après 15 min d'inactivité). La session Jour (03h) et le Bilan sont conservés.", "Resets the current Salvager session (also auto-resets on new Salvager deploy or 15m idle). Your Daily (3 AM) session and Dashboard history are preserved."), 0.8, 0.8, 0.8, true)
+        end
+        GameTooltip:Show()
+    end
+    sessResetBtn:SetScript("OnClick", function()
+        if Disenchant then Disenchant:ResetSession() end
+    end)
+    self.deSessionResetBtn = sessResetBtn
+
+    local sessRuleHint = sessTabBar:CreateFontString(nil, "OVERLAY", FONT_SUB)
+    sessRuleHint:SetPoint("RIGHT", sessResetBtn, "LEFT", -8, 0)
+    sessRuleHint:SetJustifyH("RIGHT")
+    sessRuleHint:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
+    sessRuleHint:SetText(Tr("Auto : pose Salv. / 15m", "Auto: deploy / 15m"))
+    self.deSessionRuleHint = sessRuleHint
+
     local sessLine1 = sessCard:CreateFontString(nil, "OVERLAY", FONT_TEXT)
-    sessLine1:SetPoint("TOPLEFT", 10, -8)
-    sessLine1:SetPoint("RIGHT", -88, 0)
+    sessLine1:SetPoint("TOPLEFT", 10, -32)
+    sessLine1:SetPoint("RIGHT", -10, 0)
     sessLine1:SetJustifyH("LEFT")
     if sessLine1.SetWordWrap then sessLine1:SetWordWrap(false) end
-    sessLine1:SetText("Session DE : 0 objet  ·  Compos obtenus (-5%) : |cffA3E635" .. Data:FormatMoney(0) .. "|r")
+    sessLine1:SetText("Salvateur : 0 objet  ·  Loot (-5%) : |cffA3E635" .. Data:FormatMoney(0) .. "|r")
     sessLine1:SetTextColor(COLORS.text[1], COLORS.text[2], COLORS.text[3], 1)
     self.deSessionLine1 = sessLine1
 
@@ -284,20 +352,6 @@ function UI:BuildDisenchantTab(parent)
     sessLine2:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3], 1)
     self.deSessionLine2 = sessLine2
 
-    local sessResetBtn = self:BindText(CreateFlatButton(sessCard, 72, 20, "Nouveau"), "Nouveau", "New Batch")
-    sessResetBtn:SetPoint("TOPRIGHT", -8, -7)
-    sessResetBtn:SetStyle(COLORS.bg, COLORS.dangerFill, COLORS.border, COLORS.danger, COLORS.muted)
-    sessResetBtn.onEnterTooltip = function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(Tr("Démarrer un nouveau lot DE (/ss resetde)", "Start a new DE batch (/ss resetde)"), 0.94, 0.27, 0.27)
-        GameTooltip:AddLine(Tr("Remet à zéro ce lot en cours (auto-reset aussi après 2h d'inactivité ou nouveau jour). L'historique dans l'onglet Bilan est toujours conservé.", "Resets the current batch (also auto-resets after 2h idle or on a new day). Full history in the Dashboard tab is preserved."), 0.8, 0.8, 0.8, true)
-        GameTooltip:Show()
-    end
-    sessResetBtn:SetScript("OnClick", function()
-        if Disenchant then Disenchant:ResetSession() end
-    end)
-    self.deSessionResetBtn = sessResetBtn
-
     local sessHint = self:BindText(sessCard:CreateFontString(nil, "OVERLAY", FONT_SUB), "Détail (survol)", "Hover for details")
     sessHint:SetPoint("BOTTOMRIGHT", -8, 8)
     sessHint:SetTextColor(COLORS.dim[1], COLORS.dim[2], COLORS.dim[3], 1)
@@ -305,9 +359,17 @@ function UI:BuildDisenchantTab(parent)
     sessCard:SetScript("OnEnter", function(self)
         if not Disenchant then return end
         local s = Disenchant:GetSessionSummary()
+        local isDaily = (s.viewMode == "DAILY")
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText(Tr("Bilan du lot de désenchantement", "Current Disenchant Batch Summary"), 0.64, 0.90, 0.21)
+        GameTooltip:SetText(
+            isDaily and Tr("Bilan DE du Jour (reset auto 03h00)", "Daily Disenchant Summary (resets 3:00 AM)")
+                or Tr("Bilan DE Salvateur (reset pose / 15 min)", "Salvager Disenchant Summary (resets on deploy / 15m)"),
+            0.64, 0.90, 0.21
+        )
         GameTooltip:AddDoubleLine(Tr("Objets désenchantés :", "Items disenchanted:"), tostring(s.disenchanted), 0.8, 0.8, 0.8, 1, 1, 1)
+        if isDaily and (s.batches or 0) > 0 then
+            GameTooltip:AddDoubleLine(Tr("Sessions Salvateur aujourd'hui :", "Salvager sessions today:"), tostring(s.batches), 0.72, 0.76, 0.82, 1, 1, 1)
+        end
         GameTooltip:AddDoubleLine(Tr("Composants obtenus :", "Materials looted:"), TrF("%d u.  ->  |cffA3E635%s|r nets (-5%%)", "%d u.  ->  |cffA3E635%s|r net (-5%%)", s.totalLootUnits, Data:FormatMoney(s.totalLootNet)), 0.8, 0.8, 0.8, 1, 1, 1)
         if s.matchedSpent > 0 then
             GameTooltip:AddDoubleLine(
@@ -343,7 +405,11 @@ function UI:BuildDisenchantTab(parent)
         end
         if #s.breakdown > 0 then
             GameTooltip:AddLine(" ")
-            GameTooltip:AddLine(Tr("Composants lootés sur ce lot :", "Materials looted this batch:"), 0.64, 0.90, 0.21)
+            GameTooltip:AddLine(
+                isDaily and Tr("Composants lootés aujourd'hui :", "Materials looted today:")
+                    or Tr("Composants lootés sur cette session :", "Materials looted this session:"),
+                0.64, 0.90, 0.21
+            )
             for _, b in ipairs(s.breakdown) do
                 GameTooltip:AddDoubleLine(
                     string.format("  %dx %s", b.qty, b.name),
@@ -353,7 +419,11 @@ function UI:BuildDisenchantTab(parent)
             end
         end
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(Tr("Auto-reset après 2h d'inactivité ou nouveau jour (Bilan conservé).", "Auto-resets after 2h idle or on a new day (Dashboard kept)."), 0.55, 0.58, 0.64)
+        GameTooltip:AddLine(
+            isDaily and Tr("Reset automatique à 03h00 (historique Bilan conservé).", "Auto-resets daily at 3:00 AM (Dashboard history kept).")
+                or Tr("Reset auto à la pose d'un Salvateur ou après 15 min sans DE (Jour & Bilan conservés).", "Auto-resets on Salvager deploy or after 15m without DE (Daily & Dashboard kept)."),
+            0.55, 0.58, 0.64
+        )
         GameTooltip:Show()
     end)
     sessCard:SetScript("OnLeave", function()
@@ -732,9 +802,18 @@ function UI:UpdateDEStatus()
     end
 
     if self.deSessionCountLabel then
-        local c = Disenchant.sessionDisenchanted or 0
-        if c > 0 then
-            self.deSessionCountLabel:SetText(TrF("Désenchantés : |cffA3E635%d|r", "Disenchanted: |cffA3E635%d|r", c))
+        local s = Disenchant:GetSessionSummary()
+        local salvC = s and s.salvagerCount or 0
+        local dayC = s and s.dailyCount or 0
+        if dayC > 0 and dayC ~= salvC then
+            self.deSessionCountLabel:SetText(TrF(
+                "Salv. : |cffA3E635%d|r  ·  Jour : |cffF3F4F6%d|r",
+                "Salv.: |cffA3E635%d|r  ·  Day: |cffF3F4F6%d|r",
+                salvC,
+                dayC
+            ))
+        elseif salvC > 0 or dayC > 0 then
+            self.deSessionCountLabel:SetText(TrF("Désenchantés : |cffA3E635%d|r", "Disenchanted: |cffA3E635%d|r", math.max(salvC, dayC)))
         else
             self.deSessionCountLabel:SetText("")
         end
@@ -746,9 +825,43 @@ function UI:UpdateDESessionCard()
         return
     end
     local s = Disenchant:GetSessionSummary()
+    local isDaily = (s.viewMode == "DAILY")
+
+    if self.deSessTabSalvBtn then
+        local salvLbl = (s.salvagerCount > 0)
+            and TrF("Salvateur (%d)", "Salvager (%d)", s.salvagerCount)
+            or Tr("Salvateur (15m)", "Salvager (15m)")
+        self.deSessTabSalvBtn.label:SetText(salvLbl)
+        if not isDaily then
+            self.deSessTabSalvBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+        else
+            self.deSessTabSalvBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
+        end
+    end
+    if self.deSessTabDailyBtn then
+        local dayLbl = (s.dailyCount > 0)
+            and TrF("Jour · 03h (%d)", "Daily · 3AM (%d)", s.dailyCount)
+            or Tr("Jour · 03h", "Daily · 3 AM")
+        self.deSessTabDailyBtn.label:SetText(dayLbl)
+        if isDaily then
+            self.deSessTabDailyBtn:SetStyle(COLORS.accentFill, COLORS.accentHover, COLORS.accent, COLORS.accent, COLORS.accent)
+        else
+            self.deSessTabDailyBtn:SetStyle(COLORS.bg, COLORS.rowHover, COLORS.border, COLORS.muted, COLORS.muted)
+        end
+    end
+    if self.deSessionRuleHint then
+        self.deSessionRuleHint:SetText(
+            isDaily and Tr("Reset auto : 03h00", "Auto-reset: 3:00 AM")
+                or Tr("Auto : pose Salv. / 15m", "Auto: deploy / 15m")
+        )
+    end
+
+    local prefixFR = isDaily and "Jour (03h)" or "Salvateur"
+    local prefixEN = isDaily and "Daily (3 AM)" or "Salvager"
     self.deSessionLine1:SetText(TrF(
-        "Lot DE : |cffF3F4F6%d|r objet%s  ·  Loot (-5%%) : |cffA3E635%s|r (%d u.)",
-        "DE Batch: |cffF3F4F6%d|r item%s  ·  Loot (-5%%): |cffA3E635%s|r (%d u.)",
+        "%s : |cffF3F4F6%d|r objet%s  ·  Loot (-5%%) : |cffA3E635%s|r (%d u.)",
+        "%s: |cffF3F4F6%d|r item%s  ·  Loot (-5%%): |cffA3E635%s|r (%d u.)",
+        NS.Locale:IsFR() and prefixFR or prefixEN,
         s.disenchanted,
         s.disenchanted > 1 and "s" or "",
         Data:FormatMoney(s.totalLootNet),
@@ -801,7 +914,10 @@ function UI:UpdateDESessionCard()
     elseif s.disenchanted > 0 then
         self.deSessionLine2:SetText(Tr("Survolez cette carte pour le détail complet des composants obtenus.", "Hover this card for full looted material breakdown."))
     else
-        self.deSessionLine2:SetText(Tr("Prêt — auto-reset après 2h d'inactivité ou nouveau jour (Bilan conservé).", "Ready — auto-resets after 2h idle or on a new day (Dashboard kept)."))
+        self.deSessionLine2:SetText(
+            isDaily and Tr("Prêt — cumul journalier remis à zéro chaque matin à 03h00.", "Ready — daily total auto-resets every morning at 3:00 AM.")
+                or Tr("Prêt — auto-reset à la pose du Salvateur ou après 15 min sans DE.", "Ready — auto-resets on Salvager deploy or after 15m without DE.")
+        )
     end
 end
 
@@ -955,9 +1071,13 @@ function UI:RefreshDisenchantList()
                 local pctStr = s.luckPct and string.format(" (%+.0f%%)", s.luckPct) or ""
                 profitLine = TrF("\nEV attendue : %s  ->  RNG : %s%s%s|r", "\nExpected EV: %s  ->  RNG: %s%s%s|r", Data:FormatMoney(s.expectedEV), lCol, Data:FormatMoney(s.luckDelta, true), pctStr)
             end
+            local titleTag = (s.viewMode == "DAILY")
+                and Tr("Session du Jour (03h)", "Daily Session (3 AM)")
+                or Tr("Session Salvateur", "Salvager Session")
             lines[#lines + 1] = TrF(
-                "|cffF3F4F6Session DE : %d objet%s désenchanté%s  ->  |cffA3E635%s|r nets (-5%%)|r%s",
-                "|cffF3F4F6DE Session: %d item%s disenchanted  ->  |cffA3E635%s|r net (-5%%)|r%s",
+                "|cffF3F4F6%s : %d objet%s désenchanté%s  ->  |cffA3E635%s|r nets (-5%%)|r%s",
+                "|cffF3F4F6%s: %d item%s disenchanted  ->  |cffA3E635%s|r net (-5%%)|r%s",
+                titleTag,
                 s.disenchanted,
                 s.disenchanted > 1 and "s" or "",
                 NS.Locale:IsFR() and (s.disenchanted > 1 and "s" or "") or Data:FormatMoney(s.totalLootNet),
