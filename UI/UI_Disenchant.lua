@@ -991,7 +991,27 @@ function UI:UpdateDEFooter()
     end
 end
 
-local DE_CAST_SECONDS = 3 -- Back-to-back scroll-wheel Disenchant cast duration
+local DISENCHANT_SPELL_ID = 13262
+local DE_CAST_SECONDS_DEFAULT = 3 -- Base back-to-back Disenchant cast duration
+
+--- Reads the live cast time of Disenchant (13262) from the WoW Spell API.
+--- Automatically adapts if an equipped item (e.g. Enchantresses' Spire 287025 once active)
+--- or haste effect reduces Disenchant cast time, while staying accurate at 3.0s otherwise.
+local function GetDisenchantCastSeconds()
+    local castMs = nil
+    if C_Spell and type(C_Spell.GetSpellInfo) == "function" then
+        local info = C_Spell.GetSpellInfo(DISENCHANT_SPELL_ID)
+        if type(info) == "table" and type(info.castTime) == "number" then
+            castMs = info.castTime
+        end
+    elseif type(GetSpellInfo) == "function" then
+        castMs = select(4, GetSpellInfo(DISENCHANT_SPELL_ID))
+    end
+    if type(castMs) == "number" and castMs >= 500 and castMs <= 6000 then
+        return castMs / 1000
+    end
+    return DE_CAST_SECONDS_DEFAULT
+end
 
 local function FormatDEQueueETA(sec)
     sec = math.max(0, math.floor((tonumber(sec) or 0) + 0.5))
@@ -1011,12 +1031,13 @@ function UI:UpdateDEQueueTime()
     local total = #Disenchant.items
     local selCount, totalEV = Disenchant:GetSelectionSummary()
     local rem = Core:GetSalvagerRemaining()
+    local castSec = GetDisenchantCastSeconds()
 
     local function BuildETATag(count)
         if not count or count <= 0 then
             return ""
         end
-        local estSec = count * DE_CAST_SECONDS
+        local estSec = count * castSec
         local etaStr = FormatDEQueueETA(estSec)
         if rem and rem > 0 then
             if estSec > rem then

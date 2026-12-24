@@ -164,17 +164,26 @@ function Tooltip:AddMaterialTooltip(tooltip, mat, itemID)
         end
     end
 
-    -- Essence arbitrage reminder
+    -- Essence arbitrage reminder (Case A own DE stock + Case B AH buy-to-flip)
     local pair = Data.ESSENCE_PAIR_BY_GREATER_KEY[mat.key] or Data.ESSENCE_PAIR_BY_LESSER_KEY[mat.key]
     if pair then
         local arb = Data:CalculateEssenceArbitrage(pair, prices)
         if arb and (arb.action == "SPLIT" or arb.action == "COMBINE") and arb.netGain and arb.netGain > 0 then
             tooltip:AddLine(TrF(
-                "|cffF59E0BArbitrage conseillé :|r |cffA3E635%s (+%s nets/Sup)|r",
-                "|cffF59E0BRecommended arbitrage:|r |cffA3E635%s (+%s net/Greater)|r",
+                "|cffF59E0BArbitrage (stock DE) :|r |cffA3E635%s (%s / +%.1f%%)|r",
+                "|cffF59E0BArbitrage (own stock):|r |cffA3E635%s (%s / +%.1f%%)|r",
                 arb.recommendation,
-                FormatCoins(arb.netGain)
+                FormatCoins(arb.netGain, true),
+                arb.gainPct or 0
             ), 1, 1, 1, true)
+            if arb.flipNetGain and arb.flipNetGain > 0 then
+                tooltip:AddLine(TrF(
+                    "|cff60A5FAFlip achat HV -> revente (-5%%) :|r |cffA3E635%s (%+.1f%% ROI)|r",
+                    "|cff60A5FAAH buy -> flip resell (-5%%):|r |cffA3E635%s (%+.1f%% ROI)|r",
+                    FormatCoins(arb.flipNetGain, true),
+                    arb.flipRoiPct or 0
+                ), 1, 1, 1, true)
+            end
         end
     end
 

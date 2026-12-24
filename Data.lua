@@ -754,14 +754,20 @@ function Data:CalculateEssenceArbitrage(pair, pricesTable)
     local effectiveGreater = math.max(greaterPrice, threeLesser)
 
     if greaterPrice > (threeLesser * threshold) then
+        -- Case A (Own stock / DE): you already own the mats & pay 5% AH cut either way -> (sell - base) * 0.95
         local netGain = math.floor(((greaterPrice - threeLesser) * self.AH_TAX_MULTIPLIER) + 0.5)
         local gainPct = ((greaterPrice - threeLesser) / threeLesser) * 100
+        -- Case B (AH Buy-to-Flip): buy 3 Lesser at 100%, resell 1 Greater at 95% -> (sell * 0.95) - buy
+        local flipNetGain = math.floor(((greaterPrice * self.AH_TAX_MULTIPLIER) - threeLesser) + 0.5)
+        local flipRoiPct = (flipNetGain / threeLesser) * 100
         return {
             pair = pair,
             action = "COMBINE",
             recommendation = Tr("Combiner (3 Inf -> 1 Sup)", "Combine (3 Lesser -> 1 Greater)"),
             netGain = netGain,
             gainPct = gainPct,
+            flipNetGain = flipNetGain,
+            flipRoiPct = flipRoiPct,
             lesserPrice = lesserPrice,
             greaterPrice = greaterPrice,
             threeLesser = threeLesser,
@@ -770,24 +776,34 @@ function Data:CalculateEssenceArbitrage(pair, pricesTable)
     elseif threeLesser > (greaterPrice * threshold) then
         local netGain = math.floor(((threeLesser - greaterPrice) * self.AH_TAX_MULTIPLIER) + 0.5)
         local gainPct = ((threeLesser - greaterPrice) / greaterPrice) * 100
+        local flipNetGain = math.floor(((threeLesser * self.AH_TAX_MULTIPLIER) - greaterPrice) + 0.5)
+        local flipRoiPct = (flipNetGain / greaterPrice) * 100
         return {
             pair = pair,
             action = "SPLIT",
             recommendation = Tr("Diviser (1 Sup -> 3 Inf)", "Split (1 Greater -> 3 Lesser)"),
             netGain = netGain,
             gainPct = gainPct,
+            flipNetGain = flipNetGain,
+            flipRoiPct = flipRoiPct,
             lesserPrice = lesserPrice,
             greaterPrice = greaterPrice,
             threeLesser = threeLesser,
             effectiveGreater = effectiveGreater,
         }
     else
+        local buyBase = math.min(greaterPrice, threeLesser)
+        local sellHigh = math.max(greaterPrice, threeLesser)
+        local flipNetGain = (buyBase > 0) and math.floor(((sellHigh * self.AH_TAX_MULTIPLIER) - buyBase) + 0.5) or 0
+        local flipRoiPct = (buyBase > 0) and ((flipNetGain / buyBase) * 100) or 0
         return {
             pair = pair,
             action = "EQUAL",
             recommendation = Tr("Équivalent", "Equal"),
             netGain = 0,
             gainPct = 0,
+            flipNetGain = flipNetGain,
+            flipRoiPct = flipRoiPct,
             lesserPrice = lesserPrice,
             greaterPrice = greaterPrice,
             threeLesser = threeLesser,

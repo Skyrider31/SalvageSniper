@@ -780,16 +780,23 @@ function Selling:BuildConvertQueue(grouped)
             local isRecommended = (arb and arb.action == action and arb.netGain and arb.netGain > 0) and true or false
             local gainPerClick = 0
             local gainPct = 0
+            local flipPerClick = 0
+            local flipRoiPct = 0
             if arb and arb.greaterPrice and arb.threeLesser and arb.greaterPrice > 0 and arb.threeLesser > 0 then
                 if action == "COMBINE" then
                     gainPerClick = math.floor(((arb.greaterPrice - arb.threeLesser) * Data.AH_TAX_MULTIPLIER) + 0.5)
                     gainPct = ((arb.greaterPrice - arb.threeLesser) / arb.threeLesser) * 100
+                    flipPerClick = math.floor(((arb.greaterPrice * Data.AH_TAX_MULTIPLIER) - arb.threeLesser) + 0.5)
+                    flipRoiPct = (flipPerClick / arb.threeLesser) * 100
                 else
                     gainPerClick = math.floor(((arb.threeLesser - arb.greaterPrice) * Data.AH_TAX_MULTIPLIER) + 0.5)
                     gainPct = ((arb.threeLesser - arb.greaterPrice) / arb.greaterPrice) * 100
+                    flipPerClick = math.floor(((arb.threeLesser * Data.AH_TAX_MULTIPLIER) - arb.greaterPrice) + 0.5)
+                    flipRoiPct = (flipPerClick / arb.greaterPrice) * 100
                 end
             end
             local totalGain = gainPerClick * clicks
+            local totalFlipGain = flipPerClick * clicks
 
             local isChecked
             if self.convertCheckedState[rowKey] ~= nil then
@@ -838,6 +845,9 @@ function Selling:BuildConvertQueue(grouped)
                 gainPerClick = gainPerClick,
                 gainPct = gainPct,
                 totalGain = totalGain,
+                flipPerClick = flipPerClick,
+                flipRoiPct = flipRoiPct,
+                totalFlipGain = totalFlipGain,
                 hasPrices = (arb and arb.action ~= "MISSING") and true or false,
                 checked = isChecked,
             }

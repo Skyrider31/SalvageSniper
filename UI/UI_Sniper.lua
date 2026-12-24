@@ -1079,20 +1079,29 @@ function UI:BuildEssenceHintBox(parent, anchorFrame)
 
             GameTooltip:AddLine(" ")
             if arb and (arb.action == "COMBINE" or arb.action == "SPLIT") then
-                GameTooltip:AddDoubleLine("Recommandation :", "|cffA3E635" .. arb.recommendation .. "|r", 0.75, 0.78, 0.82, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Tr("Recommandation :", "Recommendation:"), "|cffA3E635" .. arb.recommendation .. "|r", 0.75, 0.78, 0.82, 1, 1, 1)
                 GameTooltip:AddDoubleLine(
-                    "Gain net / Sup (-5% HV) :",
-                    string.format("%s |cffA3E635(+%.0f%%)|r", Data:FormatMoney(arb.netGain, true), arb.gainPct),
+                    Tr("Stock DE (déjà possédé, -5%) :", "Own stock / DE (-5% AH):"),
+                    string.format("|cffA3E635%s (+%.1f%%)|r", Data:FormatMoney(arb.netGain, true), arb.gainPct),
                     0.75, 0.78, 0.82, 1, 1, 1
                 )
+                if arb.flipNetGain ~= nil then
+                    local flipCol = (arb.flipNetGain > 0) and "|cffA3E635" or "|cffEF4444"
+                    local flipNote = (arb.flipNetGain <= 0) and Tr(" (seuil > 5.3%)", " (needs > 5.3%)") or ""
+                    GameTooltip:AddDoubleLine(
+                        Tr("Flip achat HV -> revente (-5%) :", "AH buy -> flip resell (-5%):"),
+                        string.format("%s%s (%+.1f%%)|r|cff6B7280%s|r", flipCol, Data:FormatMoney(arb.flipNetGain, true), arb.flipRoiPct or 0, flipNote),
+                        0.75, 0.78, 0.82, 1, 1, 1
+                    )
+                end
             elseif arb and arb.action == "EQUAL" then
-                GameTooltip:AddDoubleLine("Recommandation :", "|cff9CA3AFÉquivalent (écart < 2%)|r", 0.75, 0.78, 0.82, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Tr("Recommandation :", "Recommendation:"), Tr("|cff9CA3AFÉquivalent (écart < 2%)|r", "|cff9CA3AFEqual (spread < 2%)|r"), 0.75, 0.78, 0.82, 1, 1, 1)
             else
-                GameTooltip:AddLine("Lancez « MAJ Compos » pour comparer Inférieure et Supérieure.", 0.65, 0.68, 0.73, true)
+                GameTooltip:AddLine(Tr("Lancez « MAJ Compos » pour comparer Inférieure et Supérieure.", "Run 'Scan Mats' to compare Lesser and Greater essences."), 0.65, 0.68, 0.73, true)
             end
 
             if arb and arb.effectiveGreater then
-                GameTooltip:AddDoubleLine("Valeur EV optimale (Sup) :", Data:FormatMoney(arb.effectiveGreater), 0.60, 0.64, 0.70, 0.9, 0.9, 0.9)
+                GameTooltip:AddDoubleLine(Tr("Valeur EV optimale (Sup) :", "Optimal EV value (Greater):"), Data:FormatMoney(arb.effectiveGreater), 0.60, 0.64, 0.70, 0.9, 0.9, 0.9)
             end
             GameTooltip:Show()
         end)

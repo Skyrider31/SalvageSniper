@@ -970,8 +970,13 @@ function UI:CreateConvertRow(parent, idx)
             GameTooltip:AddDoubleLine(Tr("En sacs :", "In bags:"), string.format("%d (%s)", e.sourceCount or 0, TrF("%d clics", "%d clicks", e.clicks or 0)), 0.78, 0.81, 0.85, 1, 1, 1)
             if e.hasPrices then
                 local c = (e.gainPerClick >= 0) and "|cffA3E635" or "|cffEF4444"
-                GameTooltip:AddDoubleLine(Tr("Gain net / conversion :", "Net gain / click:"), string.format("%s%s (%+.1f%%)|r", c, Data:FormatMoney(e.gainPerClick, true), e.gainPct or 0), 0.78, 0.81, 0.85, 1, 1, 1)
-                GameTooltip:AddDoubleLine(Tr("Gain net total :", "Total net gain:"), c .. Data:FormatMoney(e.totalGain, true) .. "|r", 0.78, 0.81, 0.85, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Tr("Stock DE (déjà possédé, -5%) :", "Own stock / DE (-5% AH):"), string.format("%s%s (%+.1f%%)|r", c, Data:FormatMoney(e.gainPerClick, true), e.gainPct or 0), 0.78, 0.81, 0.85, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Tr("Total stock DE :", "Total (own stock):"), c .. Data:FormatMoney(e.totalGain, true) .. "|r", 0.78, 0.81, 0.85, 1, 1, 1)
+                if e.flipPerClick ~= nil then
+                    local fc = (e.flipPerClick > 0) and "|cffA3E635" or "|cffEF4444"
+                    local fNote = (e.flipPerClick <= 0) and Tr(" (seuil > 5.3%)", " (needs > 5.3%)") or ""
+                    GameTooltip:AddDoubleLine(Tr("Flip achat HV -> revente (-5%) :", "AH buy -> flip resell (-5%):"), string.format("%s%s (%+.1f%%)|r|cff6B7280%s|r", fc, Data:FormatMoney(e.flipPerClick, true), e.flipRoiPct or 0, fNote), 0.78, 0.81, 0.85, 1, 1, 1)
+                end
             else
                 GameTooltip:AddLine(Tr("Scannez les prix HV pour calculer la rentabilité.", "Scan AH prices to calculate profitability."), 0.65, 0.69, 0.74, true)
             end

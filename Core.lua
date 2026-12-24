@@ -61,10 +61,20 @@ function Core:IsAHOpen()
     return self.isAHOpen and true or false
 end
 
+Core.NEUTRAL_AH_SUBZONES = {
+    ["booty bay"] = true,
+    ["baie-du-butin"] = true,
+    ["gadgetzan"] = true,
+    ["everlook"] = true,
+    ["long-guet"] = true,
+}
+
 --- Detects whether the currently opened Auction House is a Neutral Goblin AH
---- (Booty Bay / Gadgetzan / Everlook) via NPC ID, NPC faction, and zone map fallback.
+--- (Booty Bay / Gadgetzan / Everlook) via NPC ID, zone map ID, and subzone fallback.
+--- Note: We intentionally do NOT rely on UnitFactionGroup("npc"), because Faction Goblin
+--- auctioneers like Auctioneer Grimful in Orgrimmar can return nil/Neutral faction!
 function Core:DetectNeutralAH()
-    -- 1. Direct Goblin Auctioneer NPC Creature ID check (100% locale-independent)
+    -- 1. Direct Neutral Goblin Auctioneer NPC Creature ID check (100% locale-independent)
     if UnitGUID then
         local guid = UnitGUID("npc")
         if type(guid) == "string" and guid ~= "" then
@@ -77,21 +87,20 @@ function Core:DetectNeutralAH()
         end
     end
 
-    -- 2. NPC Faction check (Faction AH NPCs return "Alliance"/"Horde"; Neutral Goblins return nil/"Neutral")
-    if UnitExists and UnitExists("npc") and UnitFactionGroup then
-        local npcFaction = UnitFactionGroup("npc")
-        if npcFaction == "Alliance" or npcFaction == "Horde" then
-            self.isNeutralAH = false
-            return false
-        end
-        self.isNeutralAH = true
-        return true
-    end
-
-    -- 3. Zone Map ID fallback (none of Stranglethorn / Tanaris / Winterspring have a Faction AH)
+    -- 2. Zone Map ID check (only Stranglethorn / Tanaris / Winterspring host Neutral AHs;
+    --    no Faction capital city is in NEUTRAL_AH_MAP_IDS)
     if C_Map and C_Map.GetBestMapForUnit then
         local mapID = C_Map.GetBestMapForUnit("player")
         if mapID and self.NEUTRAL_AH_MAP_IDS[mapID] then
+            self.isNeutralAH = true
+            return true
+        end
+    end
+
+    -- 3. Subzone fallback (safety net if C_Map returns nil on an older/custom client)
+    if GetSubZoneText then
+        local sub = GetSubZoneText()
+        if type(sub) == "string" and self.NEUTRAL_AH_SUBZONES[sub:lower()] then
             self.isNeutralAH = true
             return true
         end
