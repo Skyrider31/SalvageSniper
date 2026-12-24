@@ -654,8 +654,39 @@ if hooksecurefunc then
 end
 
 local DE_SALVAGER_IDLE_RESET_SEC = 15 * 60 -- 15 minutes DE inactivity auto-reset for Salvager session
+local DE_PENDING_COST_TTL_SEC = 48 * 3600  -- 48 hours TTL for un-disenchanted Sniper buys
 
-local function CreateFreshDESession(nowTs, preserveQueue)
+local function PrunePendingCostByItem(byItem, nowTs)
+    if type(byItem) ~= "table" then
+        return {}
+    end
+    local cutoff = (nowTs or time()) - DE_PENDING_COST_TTL_SEC
+    for itemID, q in pairs(byItem) do
+        if type(q) ~= "table" then
+            byItem[itemID] = nil
+        else
+            local writeIdx = 1
+            for i = 1, #q do
+                local e = q[i]
+                local price = type(e) == "table" and e.price or (type(e) == "number" and e or nil)
+                local ts = type(e) == "table" and (e.ts or nowTs) or nowTs
+                if price and price > 0 and ts >= cutoff then
+                    q[writeIdx] = { price = price, ts = ts }
+                    writeIdx = writeIdx + 1
+                end
+            end
+            for i = writeIdx, #q do
+                q[i] = nil
+            end
+            if #q == 0 then
+                byItem[itemID] = nil
+            end
+        end
+    end
+    return byItem
+end
+
+local function CreateFreshDESession(nowTs, preserveByItem)
     local ts = nowTs or time()
     return {
         disenchanted = 0,
@@ -666,7 +697,7 @@ local function CreateFreshDESession(nowTs, preserveQueue)
         boughtCount = 0,
         matchedSpent = 0,
         matchedCount = 0,
-        pendingCostQueue = (type(preserveQueue) == "table") and preserveQueue or {},
+        pendingCostByItem = (type(preserveByItem) == "table") and PrunePendingCostByItem(preserveByItem, ts) or {},
         startedAt = ts,
         lastActivityAt = ts,
         lastDEAt = 0,
@@ -727,7 +758,7 @@ function Disenchant:OnSalvagerPlaced()
     local d = cdb.deDailySession
 
     if type(s) == "table" and (s.disenchanted or 0) > 0 then
-        cdb.deSession = CreateFreshDESession(nowTs, s.pendingCostQueue)
+        cdb.deSession = CreateFreshDESession(nowTs, s.pendingCostByItem)
         self.sessionDisenchanted = 0
         self.activeDEItem = nil
         self.deLootWindowUntil = 0
@@ -810,9 +841,8 @@ function Disenchant:CheckSessionAutoReset(silent)
     local isIdleExpired = ((nowTs - lastDE) >= DE_SALVAGER_IDLE_RESET_SEC)
 
     if isNewDailyCycle or isIdleExpired then
-        -- Preserve pendingCostQueue unless the whole day rolled over without fresh buys
-        local keepQueue = (not isNewDailyCycle) and s.pendingCostQueue or nil
-        cdb.deSession = CreateFreshDESession(nowTs, keepQueue)
+        -- Preserve exact-itemID pending buys (pruned to 48h TTL) so pre-bought Sniper items still match
+        cdb.deSession = CreateFreshDESession(nowTs, s.pendingCostByItem)
         self.sessionDisenchanted = 0
         self.activeDEItem = nil
         self.deLootWindowUntil = 0
@@ -837,8 +867,10 @@ function Disenchant:EnsureSessionDB()
     if type(s.loot) ~= "table" then
         s.loot = {}
     end
-    if type(s.pendingCostQueue) ~= "table" then
-        s.pendingCostQueue = {}
+    -- Drop legacy bracket-only queue (mixed Weapons & Armors); use exact itemID FIFO instead
+    s.pendingCostQueue = nil
+    if type(s.pendingCostByItem) ~= "table" then
+        s.pendingCostByItem = {}
     end
     s.matchedSpent = s.matchedSpent or 0
     s.matchedCount = s.matchedCount or 0
@@ -994,14 +1026,16 @@ function Disenchant:GetSessionSummary(viewMode)
     local expectedEV = bucket.expectedEV or 0
     local npcValue = bucket.npcValue or 0
 
-    -- Count remaining Sniper purchases not yet disenchanted (shared FIFO queue on sSalv)
+    -- Count remaining Sniper purchases not yet disenchanted (exact-itemID FIFO queue on sSalv)
     local pendingBuysCount = 0
     local pendingBuysCost = 0
-    if type(sSalv.pendingCostQueue) == "table" then
-        for _, q in pairs(sSalv.pendingCostQueue) do
+    if type(sSalv.pendingCostByItem) == "table" then
+        PrunePendingCostByItem(sSalv.pendingCostByItem, time())
+        for _, q in pairs(sSalv.pendingCostByItem) do
             if type(q) == "table" then
-                for _, price in ipairs(q) do
-                    if type(price) == "number" and price > 0 then
+                for _, entry in ipairs(q) do
+                    local price = type(entry) == "table" and entry.price or (type(entry) == "number" and entry or nil)
+                    if price and price > 0 then
                         pendingBuysCount = pendingBuysCount + 1
                         pendingBuysCost = pendingBuysCost + price
                     end
@@ -1010,14 +1044,9 @@ function Disenchant:GetSessionSummary(viewMode)
         end
     end
 
-    -- Cost strictly matched to ACTUALLY disenchanted items (never penalizes un-disenchanted stock!)
+    -- Cost strictly matched to ACTUALLY disenchanted items by exact itemID (never mixes weapons/armor or crafts!)
     local matchedCount = bucket.matchedCount or 0
     local matchedSpent = bucket.matchedSpent or 0
-    if matchedCount == 0 and pendingBuysCount == 0 and spent > 0 and boughtCount > 0 and disenchanted > 0 then
-        -- Smooth legacy fallback for a mid-batch session created before FIFO cost tracking
-        matchedCount = math.min(disenchanted, boughtCount)
-        matchedSpent = math.floor(((spent / boughtCount) * matchedCount) + 0.5)
-    end
 
     local profitVsSpent = (matchedSpent > 0) and (totalNet - matchedSpent) or 0
     local roiPct = (matchedSpent > 0) and ((profitVsSpent / matchedSpent) * 100) or nil
@@ -1051,28 +1080,38 @@ function Disenchant:GetSessionSummary(viewMode)
     }
 end
 
-function Disenchant:ResetSession(viewMode)
+function Disenchant:ResetSession(viewMode, clearPendingQueue)
     local cdb = Core:EnsureCharDB()
     local mode = (viewMode == "DAILY" or viewMode == "SALVAGER") and viewMode or self:GetSessionView()
     local nowTs = time()
     if mode == "DAILY" then
         cdb.deDailySession = CreateFreshDailyDESession(nowTs)
+        if clearPendingQueue and type(cdb.deSession) == "table" then
+            cdb.deSession.pendingCostByItem = {}
+        end
         Core:Print(Tr(
             "Session DE du jour (03h) réinitialisée (l'historique Bilan reste conservé).",
             "Daily DE session (3 AM) reset (Dashboard history is preserved)."
         ))
     else
-        local keepQueue = (type(cdb.deSession) == "table") and cdb.deSession.pendingCostQueue or nil
-        cdb.deSession = CreateFreshDESession(nowTs, keepQueue)
+        local keepByItem = (not clearPendingQueue and type(cdb.deSession) == "table") and cdb.deSession.pendingCostByItem or nil
+        cdb.deSession = CreateFreshDESession(nowTs, keepByItem)
         self.sessionDisenchanted = 0
         self.activeDEItem = nil
         self.deLootWindowUntil = 0
         self.pendingMailMats = {}
         self.lastBagMatCounts = CountBagMaterials()
-        Core:Print(Tr(
-            "Nouvelle session DE Salvateur démarrée (session Jour & Bilan conservés).",
-            "New Salvager DE session started (Daily session & Dashboard history preserved)."
-        ))
+        if clearPendingQueue then
+            Core:Print(Tr(
+                "Session DE Salvateur + file d'achats en attente réinitialisées (Jour & Bilan conservés).",
+                "Salvager DE session + pending buy queue cleared (Daily & Dashboard preserved)."
+            ))
+        else
+            Core:Print(Tr(
+                "Nouvelle session DE Salvateur démarrée (session Jour & Bilan conservés).",
+                "New Salvager DE session started (Daily session & Dashboard history preserved)."
+            ))
+        end
     end
     if NS.UI then
         NS.UI:UpdateDEStatus()
@@ -1109,14 +1148,14 @@ function Disenchant:OnSpellcastStart(unit, _, spellID)
         self.activeDEItem = nil
         for _, item in ipairs(self.items) do
             if IsContainerItemLockedCompat(item.bag, item.slot) then
-                self.activeDEItem = { ev = item.ev or 0, sellPrice = item.sellPrice or 0, bracketId = item.bracketId }
+                self.activeDEItem = { itemID = item.itemID, ev = item.ev or 0, sellPrice = item.sellPrice or 0, bracketId = item.bracketId, isWeapon = item.isWeapon }
                 break
             end
         end
         if not self.activeDEItem then
             local fallback = self:GetFirstCheckedItem()
             if fallback then
-                self.activeDEItem = { ev = fallback.ev or 0, sellPrice = fallback.sellPrice or 0, bracketId = fallback.bracketId }
+                self.activeDEItem = { itemID = fallback.itemID, ev = fallback.ev or 0, sellPrice = fallback.sellPrice or 0, bracketId = fallback.bracketId, isWeapon = fallback.isWeapon }
             end
         end
         if NS.UI then
@@ -1182,10 +1221,15 @@ function Disenchant:OnSpellcastSucceeded(unit, _, spellID)
                 d.npcValue = (d.npcValue or 0) + castNPC
             end
 
-            -- Pop exact FIFO purchase cost for this bracket so DE profit is accurate from item #1
-            local bKey = self.activeDEItem.bracketId
-            if bKey and type(s.pendingCostQueue) == "table" and type(s.pendingCostQueue[bKey]) == "table" and #s.pendingCostQueue[bKey] > 0 then
-                local cost = table.remove(s.pendingCostQueue[bKey], 1)
+            -- Pop exact FIFO purchase cost by itemID (never mixes weapons/armor or crafts!)
+            local itemID = self.activeDEItem.itemID
+            if itemID and type(s.pendingCostByItem) == "table" and type(s.pendingCostByItem[itemID]) == "table" and #s.pendingCostByItem[itemID] > 0 then
+                local q = s.pendingCostByItem[itemID]
+                local entry = table.remove(q, 1)
+                if #q == 0 then
+                    s.pendingCostByItem[itemID] = nil
+                end
+                local cost = type(entry) == "table" and entry.price or (type(entry) == "number" and entry or nil)
                 if type(cost) == "number" and cost > 0 then
                     s.matchedSpent = (s.matchedSpent or 0) + cost
                     s.matchedCount = (s.matchedCount or 0) + 1

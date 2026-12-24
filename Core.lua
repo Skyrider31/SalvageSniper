@@ -495,7 +495,7 @@ function Core:InitDB()
             boughtCount = 0,
             matchedSpent = 0,
             matchedCount = 0,
-            pendingCostQueue = {},
+            pendingCostByItem = {},
             startedAt = nowTs,
             lastActivityAt = nowTs,
             lastDEAt = 0,
@@ -512,8 +512,10 @@ function Core:InitDB()
         cdb.deSession.boughtCount = cdb.deSession.boughtCount or 0
         cdb.deSession.matchedSpent = cdb.deSession.matchedSpent or 0
         cdb.deSession.matchedCount = cdb.deSession.matchedCount or 0
-        if type(cdb.deSession.pendingCostQueue) ~= "table" then
-            cdb.deSession.pendingCostQueue = {}
+        -- Drop legacy bracket-only queue (which mixed expensive Weapons with cheaper Armors)
+        cdb.deSession.pendingCostQueue = nil
+        if type(cdb.deSession.pendingCostByItem) ~= "table" then
+            cdb.deSession.pendingCostByItem = {}
         end
         cdb.deSession.startedAt = cdb.deSession.startedAt or nowTs
         cdb.deSession.lastActivityAt = cdb.deSession.lastActivityAt or cdb.deSession.startedAt or nowTs
@@ -1659,7 +1661,7 @@ function Core:RecordPurchase(deal)
     total.evTotal = (total.evTotal or 0) + ev
     total.profit = (total.profit or 0) + profit
 
-    -- Track material spend in active Disenchant batch & Daily (03h) session (FIFO per bracket)
+    -- Track material spend in active Disenchant batch & Daily (03h) session (exact itemID FIFO)
     if NS.Disenchant and NS.Disenchant.CheckSessionAutoReset then
         NS.Disenchant:CheckSessionAutoReset(true)
     end
@@ -1669,17 +1671,22 @@ function Core:RecordPurchase(deal)
         cdb.deSession.boughtCount = (cdb.deSession.boughtCount or 0) + 1
         cdb.deSession.lastActivityAt = nowTs
         cdb.deSession.dateKey = self:GetDateKey(nowTs)
-        if type(cdb.deSession.pendingCostQueue) ~= "table" then
-            cdb.deSession.pendingCostQueue = {}
+        cdb.deSession.pendingCostQueue = nil
+        if type(cdb.deSession.pendingCostByItem) ~= "table" then
+            cdb.deSession.pendingCostByItem = {}
         end
-        local bKey = deal.bracketId or "other"
-        if type(cdb.deSession.pendingCostQueue[bKey]) ~= "table" then
-            cdb.deSession.pendingCostQueue[bKey] = {}
-        end
-        local q = cdb.deSession.pendingCostQueue[bKey]
-        q[#q + 1] = buyout
-        while #q > 500 do
-            table.remove(q, 1)
+        local itemID = (type(deal.itemID) == "number" and deal.itemID > 0) and deal.itemID
+            or (deal.itemLink and tonumber(deal.itemLink:match("item:(%d+)")))
+            or nil
+        if itemID and itemID > 0 and buyout > 0 then
+            if type(cdb.deSession.pendingCostByItem[itemID]) ~= "table" then
+                cdb.deSession.pendingCostByItem[itemID] = {}
+            end
+            local q = cdb.deSession.pendingCostByItem[itemID]
+            q[#q + 1] = { price = buyout, ts = nowTs }
+            while #q > 200 do
+                table.remove(q, 1)
+            end
         end
         if type(cdb.deDailySession) == "table" then
             cdb.deDailySession.spent = (cdb.deDailySession.spent or 0) + buyout
@@ -2681,8 +2688,8 @@ function Core:ResetHistory(clearAllDays)
         net = 0,
         byMat = {},
     }
-    local existingQueue = (type(cdb.deSession) == "table" and type(cdb.deSession.pendingCostQueue) == "table" and not clearAllDays)
-        and cdb.deSession.pendingCostQueue or {}
+    local existingByItem = (type(cdb.deSession) == "table" and type(cdb.deSession.pendingCostByItem) == "table" and not clearAllDays)
+        and cdb.deSession.pendingCostByItem or {}
     local resetNow = time()
     cdb.deSession = {
         disenchanted = 0,
@@ -2693,7 +2700,7 @@ function Core:ResetHistory(clearAllDays)
         boughtCount = 0,
         matchedSpent = 0,
         matchedCount = 0,
-        pendingCostQueue = existingQueue,
+        pendingCostByItem = existingByItem,
         startedAt = resetNow,
         lastActivityAt = resetNow,
         lastDEAt = 0,

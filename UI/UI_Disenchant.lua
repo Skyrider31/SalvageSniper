@@ -319,11 +319,15 @@ function UI:BuildDisenchantTab(parent)
         else
             GameTooltip:SetText(Tr("Démarrer une nouvelle session Salvateur (/ss resetde)", "Start a fresh Salvager session (/ss resetde)"), 0.94, 0.27, 0.27)
             GameTooltip:AddLine(Tr("Remet à zéro la session Salvateur (auto-reset aussi à la pose d'un Salvateur ou après 15 min d'inactivité). La session Jour (03h) et le Bilan sont conservés.", "Resets the current Salvager session (also auto-resets on new Salvager deploy or 15m idle). Your Daily (3 AM) session and Dashboard history are preserved."), 0.8, 0.8, 0.8, true)
+            GameTooltip:AddLine(Tr("Shift + Clic : vide aussi la file des achats Sniper en attente.", "Shift + Click: also clears the pending Sniper buy queue."), 0.65, 0.69, 0.74, true)
         end
         GameTooltip:Show()
     end
     sessResetBtn:SetScript("OnClick", function()
-        if Disenchant then Disenchant:ResetSession() end
+        if Disenchant then
+            local clearQueue = (IsShiftKeyDown and IsShiftKeyDown()) and true or false
+            Disenchant:ResetSession(nil, clearQueue)
+        end
     end)
     self.deSessionResetBtn = sessResetBtn
 
@@ -710,10 +714,14 @@ end
 
 function UI:GetVisibleDERowCount()
     if not Core.db then
-        return 13
+        return 12
+    end
+    local sessH = (self.deSessionCard and self.deSessionCard:GetHeight()) or 78
+    if sessH < 20 then
+        sessH = 78
     end
     local contentH = WINDOW_HEIGHT - TITLE_BAR_HEIGHT - TAB_BAR_HEIGHT
-    local topOffset = 6 + 122 + 6 + 54 + 6
+    local topOffset = 6 + 122 + 6 + sessH + 6
     local bottomReserved = Core.db.settings.deWheelEnabled and 38 or 10
     local listAreaH = (contentH - topOffset - bottomReserved) - 46
     return math.max(1, math.min(#self.deRows, math.floor(listAreaH / DE_ROW_HEIGHT)))
